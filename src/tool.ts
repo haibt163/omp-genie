@@ -1,4 +1,5 @@
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { buildEvidenceWindows } from "./context.ts";
 import { verifyAllEvidence } from "./evidence.ts";
 import {
 	FALLBACK_SOURCE,
@@ -7,16 +8,23 @@ import {
 	type JudgeModelInfo,
 	type JudgeProbe,
 } from "./judge.ts";
-import { runJevTriage, type JevTriageResult } from "./jev.ts";
+import { buildTriageState, JEV_STATE_LIMIT_BYTES, runJevTriage, type JevTriageResult } from "./jev.ts";
 import { evalConsentGranted } from "./eval-consent.ts";
 import { formatReport, storedReport } from "./report.ts";
-import { dropDuplicateEvaluations, evaluateCandidate, sortEvaluations } from "./scoring.ts";
+import {
+	applyJevGate,
+	clearsJevGate,
+	dropDuplicateEvaluations,
+	evaluateCandidate,
+	JEV_GATE,
+	sortEvaluations,
+} from "./scoring.ts";
 import type { CandidateEvaluation, GenieInput, JudgeOutcome, RankingResult } from "./types.ts";
 import { parseGenieInput } from "./validate.ts";
 import { sanitizeText } from "./sanitize.ts";
 
 /** One Jev chunk state plus questions must stay well under TypeSafe's 64 KiB request limit. */
-export const MAX_JEV_STATE_BYTES = 32 * 1024;
+export const MAX_JEV_STATE_BYTES = JEV_STATE_LIMIT_BYTES;
 
 export interface RankOptions {
 	version: string;
@@ -89,6 +97,7 @@ function consentMessage(input: GenieInput, probe: JudgeProbe, bytes: number, req
 
 function detailsFor(
 	input: GenieInput,
+	allEvaluations: CandidateEvaluation[],
 	evaluations: CandidateEvaluation[],
 	outcome: JudgeOutcome,
 	interactive: boolean,
@@ -98,6 +107,40 @@ function detailsFor(
 		interactive,
 		observationCount: input.candidates.length,
 		rankedCount: evaluations.length,
+		gate: outcome.gate,
+		evaluations: allEvaluations.map(evaluation => ({
+			id: evaluation.candidate.id,
+			title: sanitizeText(evaluation.candidate.title).text,
+			classification: evaluation.classification,
+			evidenceStatus: evaluation.finalEvidenceStatus,
+			score: evaluation.score.total,
+			evidenceStrength: evaluation.evidenceStrength,
+			genericCapApplied: evaluation.genericCapApplied,
+			clearedGate: clearsJevGate(evaluation.jev),
+			...(evaluation.duplicateOf === undefined ? {} : { duplicateOf: evaluation.duplicateOf }),
+			...(evaluation.jev === undefined
+				? {}
+				: {
+						jev: {
+							realDefect: evaluation.jev.realDefect,
+							specific: evaluation.jev.specific,
+							support: evaluation.jev.support,
+							generic: evaluation.jev.generic,
+							actionable: evaluation.jev.actionable,
+							severity: evaluation.jev.severity,
+							severityChoice: evaluation.jev.severityChoice,
+						},
+					}),
+			citations: evaluation.candidate.evidence
+				.filter(
+					item =>
+						item.kind === "file" &&
+						item.path !== undefined &&
+						item.startLine !== undefined &&
+						item.endLine !== undefined,
+				)
+				.map(item => ({ path: item.path, startLine: item.startLine, endLine: item.endLine })),
+		})),
 		recommendations: evaluations.slice(0, 3).map(evaluation => ({
 			title: sanitizeText(evaluation.candidate.title).text,
 			classification: evaluation.classification,
@@ -110,6 +153,7 @@ function detailsFor(
 				? {}
 				: {
 						jev: {
+							realDefect: evaluation.jev.realDefect,
 							specific: evaluation.jev.specific,
 							support: evaluation.jev.support,
 							generic: evaluation.jev.generic,
@@ -192,6 +236,7 @@ export async function rankCandidates(
 			details: { error: "citation_check_failed" },
 		};
 	}
+	const windows = await buildEvidenceWindows(ctx.cwd, input.candidates, summaries);
 
 	let outcome = degraded(
 		interactive
@@ -212,24 +257,12 @@ export async function rankCandidates(
 			);
 		} else {
 			const sampleStateBytes = Buffer.byteLength(
-				JSON.stringify({
-					projectGoals: input.projectGoals,
-					focus: input.focus,
-					assumptions: input.assumptions,
-					observations: input.candidates.slice(0, 8).map(candidate => ({
-						id: candidate.id,
-						title: candidate.title,
-						lens: candidate.lens,
-						claim: candidate.observed,
-						whyItMatters: candidate.whyItMatters,
-						evidence: candidate.evidence,
-					})),
-				}),
+				JSON.stringify(buildTriageState(input, input.candidates.slice(0, 8), windows)),
 				"utf8",
 			);
 			if (sampleStateBytes > MAX_JEV_STATE_BYTES) {
 				return validationFailure([
-					`one sanitised Jev batch is ${sampleStateBytes} bytes; the limit is ${MAX_JEV_STATE_BYTES}. Shorten titles/claims/whyItMatters or use fewer/shorter evidence quotes.`,
+					`one sanitised Jev batch is ${sampleStateBytes} bytes; the limit is ${MAX_JEV_STATE_BYTES}. Shorten titles/claims/whyItMatters, use fewer/shorter evidence quotes, or reduce the context window.`,
 				]);
 			}
 			const requests = Math.ceil(input.candidates.length / 8) + 1;
@@ -248,7 +281,7 @@ export async function rankCandidates(
 			}
 			if (approved) {
 				try {
-					const triage = await runJevTriage(probe, input, signal);
+					const triage = await runJevTriage(probe, input, signal, windows);
 					outcome = outcomeFromTriage(triage, probe, evalConsent);
 				} catch (error) {
 					outcome = degraded(
@@ -296,7 +329,17 @@ export async function rankCandidates(
 			if (duplicateOf !== undefined) evaluation.duplicateOf = duplicateOf;
 		}
 	}
-	const ranked = outcome.status === "judged" ? dropDuplicateEvaluations(evaluations) : evaluations;
+	const deduped = outcome.status === "judged" ? dropDuplicateEvaluations(evaluations) : evaluations;
+	const gated = outcome.status === "judged" ? applyJevGate(deduped) : { kept: deduped, rejected: [] };
+	if (outcome.status === "judged") {
+		outcome.gate = {
+			thresholds: JEV_GATE,
+			cleared: gated.kept.length,
+			rejected: gated.rejected.length,
+			abstained: gated.kept.length === 0,
+		};
+	}
+	const ranked = gated.kept;
 	const report = formatReport(
 		input,
 		ranked,
@@ -309,6 +352,6 @@ export async function rankCandidates(
 		ok: true,
 		report,
 		stored: storedReport(input, ranked),
-		details: detailsFor(input, ranked, outcome, interactive),
+		details: detailsFor(input, evaluations, ranked, outcome, interactive),
 	};
 }

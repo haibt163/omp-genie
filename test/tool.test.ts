@@ -72,6 +72,7 @@ test("reports the actual backend after affirmative consent", async () => {
 		assert.equal(ui.confirmCalls, 1);
 		assert.match(result.report, /TypeSafe Jev triage used/u);
 		assert.match(result.report, /typesafe/u);
+		assert.match(result.report, /Real defect/u);
 		assert.match(result.report, /Generic advice/u);
 		assert.match(result.report, /Not included in OMP session totals/u);
 		const judge = result.details.judge;
@@ -79,6 +80,10 @@ test("reports the actual backend after affirmative consent", async () => {
 		if (typeof judge === "object" && judge !== null && "status" in judge) {
 			assert.equal(judge.status, "judged");
 		}
+		const gate = result.details.gate as { abstained?: boolean; cleared?: number } | undefined;
+		assert.equal(typeof gate, "object");
+		assert.equal(gate?.abstained, false);
+		assert.equal(gate?.cleared, 1);
 	});
 });
 
@@ -96,7 +101,7 @@ test("degrades when the judge fails", async () => {
 	});
 });
 
-test("downgrades evidence when the judge does not support it", async () => {
+test("omits a candidate the judge does not support", async () => {
 	await withProject(async cwd => {
 		const { ctx } = fakeContext({ cwd, confirmResult: true });
 		const result = await rankCandidates(
@@ -106,11 +111,15 @@ test("downgrades evidence when the judge does not support it", async () => {
 			options(fakeProbe(["c1"], { support: 0.1 })),
 		);
 		assert.equal(result.ok, true);
-		assert.match(result.report, /Evidence status:\*\* CONFLICTING \/ INSUFFICIENT/u);
+		assert.match(result.report, /No observation cleared the calibrated Jev bar/u);
+		const gate = result.details.gate as { abstained?: boolean; rejected?: number } | undefined;
+		assert.equal(typeof gate, "object");
+		assert.equal(gate?.abstained, true);
+		assert.equal(gate?.rejected, 1);
 	});
 });
 
-test("applies the independent generic cap", async () => {
+test("omits a generic candidate at the calibrated bar", async () => {
 	await withProject(async cwd => {
 		const { ctx } = fakeContext({ cwd, confirmResult: true });
 		const input = baseInput({
@@ -123,8 +132,29 @@ test("applies the independent generic cap", async () => {
 			options(fakeProbe(["c1"], { generic: 0.9 })),
 		);
 		assert.equal(result.ok, true);
-		assert.match(result.report, /Generic-advice cap applied at 40/u);
-		assert.match(result.report, /Priority score \(heuristic\):\*\* 40\/100/u);
+		assert.match(result.report, /No observation cleared the calibrated Jev bar/u);
+	});
+});
+
+test("shows fewer than three when only one candidate clears the bar", async () => {
+	await withProject(async cwd => {
+		const { ctx } = fakeContext({ cwd, confirmResult: true });
+		const input = baseInput({
+			candidates: [
+				baseCandidate({ id: "pass", title: "Pass" }),
+				baseCandidate({ id: "fail", title: "Fail" }),
+			],
+		});
+		const probe = fakeProbe(["pass", "fail"], {
+			realDefectFor: id => (id === "fail" ? 0.1 : 0.9),
+		});
+		const result = await rankCandidates(structuredClone(input), ctx, undefined, {
+			version: "19.2.1",
+			probeJudge: async () => probe,
+		});
+		assert.equal(result.ok, true);
+		assert.equal((result.report.match(/^## \d+\. /gmu) ?? []).length, 1);
+		assert.match(result.report, /Calibrated abstention:\*\* 1 observation\(s\) below the Jev bar/u);
 	});
 });
 

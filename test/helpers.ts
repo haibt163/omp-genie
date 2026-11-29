@@ -101,7 +101,13 @@ export function fakeContext(options: FakeContextOptions): { ctx: ExtensionContex
 
 export function fakeProbe(
 	_candidateIds: string[],
-	overrides: { generic?: number; support?: number; fail?: boolean } = {},
+	overrides: {
+		generic?: number;
+		support?: number;
+		realDefect?: number;
+		realDefectFor?: (candidateId: string) => number;
+		fail?: boolean;
+	} = {},
 ): JudgeProbe {
 	const candidateJudge = {
 		judge: async (request: { state: unknown; questions: Record<string, unknown> }) => {
@@ -120,6 +126,12 @@ export function fakeProbe(
 					answers[id] = { type: "noul", noul: overrides.generic ?? 0.15 };
 				} else if (id.endsWith("_supported")) {
 					answers[id] = { type: "noul", noul: overrides.support ?? 0.9 };
+				} else if (id.endsWith("_real_defect")) {
+					const candidateId = id.slice(0, -"_real_defect".length);
+					answers[id] = {
+						type: "noul",
+						noul: overrides.realDefectFor?.(candidateId) ?? overrides.realDefect ?? 0.9,
+					};
 				} else if (id.endsWith("_specific")) {
 					answers[id] = { type: "noul", noul: 0.85 };
 				} else if (id.endsWith("_actionable")) {

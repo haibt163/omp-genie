@@ -4,11 +4,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import { buildDuplicateQuestions, buildTriageQuestions, buildTriageState, runJevTriage } from "../src/jev.ts";
+import { buildEvidenceWindows } from "../src/context.ts";
 import { evalConsentGranted } from "../src/eval-consent.ts";
+import { verifyAllEvidence } from "../src/evidence.ts";
 import { baseCandidate, baseInput, fakeProbe } from "./helpers.ts";
 import { fakeAwsKey } from "./fake-secrets.ts";
 
-test("builds five typed questions per observation and never includes next prompts", () => {
+test("builds six typed questions per observation and never includes next prompts", () => {
 	const input = baseInput({
 		candidates: [
 			baseCandidate({
@@ -19,10 +21,11 @@ test("builds five typed questions per observation and never includes next prompt
 		],
 	});
 	const questions = buildTriageQuestions(input.candidates);
-	assert.equal(Object.keys(questions).length, 5);
+	assert.equal(Object.keys(questions).length, 6);
 	assert.deepEqual(Object.keys(questions).sort(), [
 		"a_actionable",
 		"a_generic",
+		"a_real_defect",
 		"a_severity",
 		"a_specific",
 		"a_supported",
@@ -31,6 +34,31 @@ test("builds five typed questions per observation and never includes next prompt
 	assert.equal(state.includes("secret next prompt"), false);
 	assert.equal(state.includes(fakeAwsKey), false);
 	assert.match(state, /REDACTED/u);
+});
+
+test("sends a small verified context window and redacts it", async () => {
+	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "genie-context-"));
+	try {
+		await fs.writeFile(
+			path.join(dir, "src.js"),
+			`const first = 1;\nconst key = "${fakeAwsKey}";\nconst third = 3;\nconst fourth = 4;\n`,
+			"utf8",
+		);
+		const candidate = baseCandidate({
+			id: "ctx",
+			evidence: [{ kind: "file", path: "src.js", startLine: 2, endLine: 2, quote: fakeAwsKey }],
+		});
+		const input = baseInput({ candidates: [candidate] });
+		const summaries = await verifyAllEvidence(input.candidates, dir);
+		const windows = await buildEvidenceWindows(dir, input.candidates, summaries);
+		const state = JSON.stringify(buildTriageState(input, input.candidates, windows));
+		assert.match(state, /"context"/u);
+		assert.match(state, /const fourth = 4/u);
+		assert.equal(state.includes(fakeAwsKey), false);
+		assert.match(state, /REDACTED/u);
+	} finally {
+		await fs.rm(dir, { recursive: true, force: true });
+	}
 });
 
 test("builds duplicate questions only for observations after the first", () => {

@@ -80,6 +80,7 @@ function judgeSection(evaluation: CandidateEvaluation, outcome: JudgeOutcome): s
 	const kind = outcome.kind === "native" ? "native System One API" : outcome.kind === "prompted" ? "prompted model; probabilities are not calibrated" : "unknown backend kind";
 	const lines = [
 		`**TypeSafe Jev:** ${backend} — ${kind}.`,
+		`- Real defect: ${percent(answers.realDefect)}.`,
 		`- Project-specific: ${percent(answers.specific)}.`,
 		`- Quote support: ${percent(answers.support)}.`,
 		`- Generic advice: ${percent(answers.generic)} (cap applies at 65.0%).`,
@@ -232,6 +233,11 @@ export function formatReport(
 				"**Consent:** harness-only eval consent (`GENIE_EVAL_CONSENT=1` in a marked temporary fixture copy). The product's interactive consent dialog was not used for this run.",
 			);
 		}
+		if (outcome.gate !== undefined && outcome.gate.rejected > 0 && !outcome.gate.abstained) {
+			lines.push(
+				`**Calibrated abstention:** ${outcome.gate.rejected} observation(s) below the Jev bar were not shown; ${outcome.gate.cleared} cleared it.`,
+			);
+		}
 	} else if (evaluations.length === 0) {
 		lines.push("**TypeSafe Jev:** not requested — no observations to triage.");
 	} else {
@@ -239,7 +245,11 @@ export function formatReport(
 	}
 	lines.push("");
 	if (evaluations.length === 0) {
-		lines.push("No evidence-backed observations met the bar. No generic checklist was generated.");
+		lines.push(
+			outcome.status === "judged" && outcome.gate?.abstained === true
+				? "No observation cleared the calibrated Jev bar. No generic checklist was generated."
+				: "No evidence-backed observations met the bar. No generic checklist was generated.",
+		);
 		lines.push("");
 	} else {
 		const top = evaluations.slice(0, 3);

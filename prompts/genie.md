@@ -82,9 +82,11 @@ Do not use subagents. Do not call `genie_rank` more than once before its result.
 
 Pass the completed project goals, assumptions, all nine lens results, and the observations to the
 `genie_rank` tool. It validates citations locally, triages every observation with TypeSafe Jev
-(project-specific, quote support, generic advice, actionable soon, severity), clusters duplicates in
-code, ranks the survivors, and returns the top three with exact prompts. The Jev call happens only
-after an interactive consent dialog; headless or no-key runs use a labelled reduced ranking.
+(real defect, project-specific, quote support, generic advice, actionable soon, severity), clusters
+duplicates in code, ranks the survivors, and returns up to three with exact prompts. A candidate that
+does not clear the calibrated Jev bar is omitted, so a clean project can return fewer than three or
+nothing. The Jev call happens only after an interactive consent dialog; headless or no-key runs use a
+labelled reduced ranking.
 
 Use these exact JSON keys:
 
@@ -103,7 +105,8 @@ Use the focus value exactly as supplied: `{{FOCUS}}`.
 After `genie_rank` returns, the extension displays the exact report as a Genie transcript row. Do not
 repeat, summarize, or reformat it. Reply with one short sentence pointing to the report, or say nothing
 else. If the tool returns a validation error, correct only the named fields and call it once more. If it
-returns no observations, say so plainly; do not invent work.
+returns no observations, or no observation clears the calibrated bar, say so plainly; do not invent work
+or pad to three.
 
 The report is heuristic and evidence-scoped. It is not a probability, a calibrated risk estimate, or
 proof that an unverified issue exists. Jev probabilities are calibrated by TypeSafe in general, but
