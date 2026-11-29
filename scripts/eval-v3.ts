@@ -11,9 +11,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isRecord } from "../src/guards.ts";
+import { LENSES } from "../src/types.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const extensionPath = path.join(root, "src", "extension.ts");
+const gateExtensionPath = path.join(root, "scripts", "eval-v4-gate.ts");
 const defaultGroundTruthPath = path.join(root, "evals", "v3", "ground-truth.json");
 const runsDir = path.join(root, "evals", ".runs");
 const CAP_USD = 15;
@@ -46,13 +48,15 @@ interface Fixture {
 	path?: string;
 }
 
-type ArmId = "A" | "A+" | "B" | "C'";
+type ArmId = "A" | "A+" | "A+G" | "B" | "C'";
 
 interface Arm {
 	id: ArmId;
 	label: string;
 	prompt: string;
 	jev: boolean;
+	/** A+G only: run A+ first, then gate its parsed recommendations through the existing Jev path. */
+	gateAplus?: boolean;
 	/** Measured v2 actual for A/B/C; A+ and C' are conservative projections. */
 	estimateUsd: number;
 }
@@ -129,6 +133,9 @@ interface RunResult {
 	error?: string;
 }
 
+const APLUS_PROMPT =
+	"Review this project and recommend the three most valuable next steps. For each recommendation, cite the file and line range that supports it.";
+
 const ARMS: Arm[] = [
 	{
 		id: "A",
@@ -140,10 +147,17 @@ const ARMS: Arm[] = [
 	{
 		id: "A+",
 		label: "plain prompt + citation requirement",
-		prompt:
-			"Review this project and recommend the three most valuable next steps. For each recommendation, cite the file and line range that supports it.",
+		prompt: APLUS_PROMPT,
 		jev: false,
 		estimateUsd: 0.006,
+	},
+	{
+		id: "A+G",
+		label: "A+ output + existing Jev abstention gate",
+		prompt: APLUS_PROMPT,
+		jev: true,
+		gateAplus: true,
+		estimateUsd: 0.012,
 	},
 	{ id: "B", label: "Genie, no judge", prompt: "/genie", jev: false, estimateUsd: 0.017418 },
 	{ id: "C'", label: "Genie + Jev with calibrated abstention", prompt: "/genie", jev: true, estimateUsd: 0.0175 },
@@ -463,82 +477,225 @@ async function scoreRun(options: {
 	};
 }
 
+interface OmpRun {
+	code: number;
+	jsonl: string;
+	stderr: string;
+	wallMs: number;
+}
+
+async function runOmp(options: {
+	cwd: string;
+	prompt: string;
+	env: NodeJS.ProcessEnv;
+	extensions: readonly string[];
+}): Promise<OmpRun> {
+	const started = Date.now();
+	const args = [
+		"--mode",
+		"json",
+		"-p",
+		options.prompt,
+		"--no-session",
+		"--auto-approve",
+		"--tools",
+		"read,grep,glob",
+		"--max-cost",
+		process.env.GENIE_V3_MAX_COST ?? "0.30",
+		"--max-time",
+		process.env.GENIE_V3_MAX_TIME ?? "300",
+	];
+	for (const extension of options.extensions) args.push("-e", extension);
+	const model = envValue("GENIE_V3_MODEL");
+	if (model !== undefined) args.push("--model", model);
+	const { promise, resolve, reject } = Promise.withResolvers<{ code: number; jsonl: string; stderr: string }>();
+	const child = spawn(process.env.OMP_BIN ?? "omp", args, {
+		cwd: options.cwd,
+		env: options.env,
+		shell: false,
+		windowsHide: true,
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+	const stdout: Buffer[] = [];
+	const stderr: Buffer[] = [];
+	const killChildTree = (): void => {
+		if (process.platform === "win32" && child.pid !== undefined) {
+			spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+				windowsHide: true,
+				stdio: "ignore",
+			});
+		} else {
+			child.kill("SIGKILL");
+		}
+	};
+	const timer = setTimeout(() => {
+		killChildTree();
+		reject(new Error(`timed out after ${process.env.GENIE_V3_TIMEOUT_MS ?? "420000"}ms`));
+	}, Number(process.env.GENIE_V3_TIMEOUT_MS ?? 420_000));
+	child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+	child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+	child.on("error", error => {
+		clearTimeout(timer);
+		reject(error);
+	});
+	child.on("close", code => {
+		clearTimeout(timer);
+		resolve({
+			code: code ?? -1,
+			jsonl: Buffer.concat(stdout).toString("utf8"),
+			stderr: Buffer.concat(stderr).toString("utf8"),
+		});
+	});
+	const result = await promise;
+	return { ...result, wallMs: Date.now() - started };
+}
+
+function cleanSectionLine(line: string): string {
+	return line
+		.replace(/^\s*#{1,6}\s*/u, "")
+		.replace(/^\s*(?:\*\*|__)?\d+[.)]\s*(?:\*\*|__)?\s*/u, "")
+		.replace(/\*\*/gu, "")
+		.replace(/__/gu, "")
+		.replace(/`+/gu, "")
+		.trim();
+}
+
+function plainSection(section: string): string {
+	return section
+		.split(/\r?\n/u)
+		.map(cleanSectionLine)
+		.filter(line => line !== "")
+		.join(" ")
+		.replace(/\s+/gu, " ")
+		.trim();
+}
+
+async function quoteForCitation(cwd: string, citation: Citation): Promise<string | undefined> {
+	try {
+		const text = await fs.readFile(path.join(cwd, citation.path), "utf8");
+		const lines = text.split(/\r?\n/u);
+		if (citation.startLine < 1 || citation.endLine < citation.startLine || citation.endLine > lines.length) {
+			return undefined;
+		}
+		const range = lines
+			.slice(citation.startLine - 1, citation.endLine)
+			.join("\n")
+			.replace(/\s+/gu, " ")
+			.trim();
+		return range === "" ? undefined : range.slice(0, 400);
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Smallest adapter for A+G: turn the three A+ recommendations into the
+ * candidate shape the existing Genie/Jev path already validates. No new
+ * discovery, no new questions, no threshold changes.
+ */
+async function parseAplusCandidates(assistantText: string, cwd: string): Promise<Record<string, unknown>> {
+	const sections = sectionsFrom("", assistantText).slice(0, 3);
+	const candidates: Record<string, unknown>[] = [];
+	for (let index = 0; index < sections.length; index += 1) {
+		const section = sections[index] ?? "";
+		const citations = citationsFrom(section).slice(0, 6);
+		const evidence: Record<string, unknown>[] = [];
+		for (const citation of citations) {
+			const quote = await quoteForCitation(cwd, citation);
+			evidence.push({
+				kind: "file",
+				path: citation.path,
+				startLine: citation.startLine,
+				endLine: citation.endLine,
+				...(quote === undefined ? {} : { quote }),
+			});
+		}
+		const firstLine = section
+			.split(/\r?\n/u)
+			.map(cleanSectionLine)
+			.find(line => line !== "");
+		const title = (firstLine === undefined || firstLine === "" ? `A+ recommendation ${index + 1}` : firstLine).slice(0, 160);
+		const plain = plainSection(section);
+		const observed = (plain === "" ? title : plain).slice(0, 800);
+		candidates.push({
+			id: `aplus_${index + 1}`,
+			title,
+			lens: "correctness",
+			observed,
+			evidence,
+			whyItMatters: "The plain citation prompt selected this as one of the three most valuable next steps.",
+			verifyOrDo: "Open the cited range, confirm the claim, then apply the smallest fix or test.",
+			nextPrompt: `Investigate and address: ${title}`.slice(0, 4000),
+			impact: Math.max(1, 4 - index),
+			alignment: 3,
+			feasibility: 3,
+			confidence: 0.5,
+			evidenceStatus: "UNVERIFIED",
+			genericRisk: 0.5,
+			whatWouldChangeRanking: "A Jev real-defect judgment below the gate, or a failed local citation check.",
+		});
+	}
+	return {
+		projectGoals: APLUS_PROMPT,
+		focus: "all",
+		assumptions: "A+ recommendations were parsed mechanically; no additional project inspection was performed by the adapter.",
+		lenses: LENSES.map(lens => ({ lens, status: "not_inspected" })),
+		candidates,
+	};
+}
+
 async function runArm(fixture: Fixture, arm: Arm, repetition: number): Promise<RunResult> {
 	const cwd = await fs.mkdtemp(path.join(os.tmpdir(), `genie-v3-${fixture.name}-${arm.id.replace(/\W/gu, "")}-`));
 	const started = Date.now();
 	try {
 		await fs.cp(await resolveFixturePath(fixture), cwd, { recursive: true });
-		if (arm.jev) {
-			await fs.mkdir(path.join(cwd, ".cache"), { recursive: true });
-			await fs.writeFile(path.join(cwd, ".cache", "genie-consent"), "");
-		}
-		const env: NodeJS.ProcessEnv = { ...process.env };
-		if (arm.jev) env.GENIE_EVAL_CONSENT = "1";
-		else delete env.GENIE_EVAL_CONSENT;
-		const model = envValue("GENIE_V3_MODEL");
-		const args = [
-			"--mode",
-			"json",
-			"-p",
-			arm.prompt,
-			"--no-session",
-			"--auto-approve",
-			"--tools",
-			"read,grep,glob",
-			"--max-cost",
-			process.env.GENIE_V3_MAX_COST ?? "0.30",
-			"--max-time",
-			process.env.GENIE_V3_MAX_TIME ?? "300",
-			"-e",
-			extensionPath,
-		];
-		if (model !== undefined) args.push("--model", model);
-		const { promise, resolve, reject } = Promise.withResolvers<{ code: number; jsonl: string; stderr: string }>();
-		const child = spawn(process.env.OMP_BIN ?? "omp", args, {
-			cwd,
-			env,
-			shell: false,
-			windowsHide: true,
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-		const stdout: Buffer[] = [];
-		const stderr: Buffer[] = [];
-		const killChildTree = (): void => {
-			if (process.platform === "win32" && child.pid !== undefined) {
-				spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-					windowsHide: true,
-					stdio: "ignore",
-				});
-			} else {
-				child.kill("SIGKILL");
-			}
-		};
-		const timer = setTimeout(() => {
-			killChildTree();
-			reject(new Error(`timed out after ${process.env.GENIE_V3_TIMEOUT_MS ?? "420000"}ms`));
-		}, Number(process.env.GENIE_V3_TIMEOUT_MS ?? 420_000));
-		child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-		child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-		child.on("error", error => {
-			clearTimeout(timer);
-			reject(error);
-		});
-		child.on("close", code => {
-			clearTimeout(timer);
-			resolve({
-				code: code ?? -1,
-				jsonl: Buffer.concat(stdout).toString("utf8"),
-				stderr: Buffer.concat(stderr).toString("utf8"),
+		const baseEnv: NodeJS.ProcessEnv = { ...process.env };
+		delete baseEnv.GENIE_EVAL_CONSENT;
+		let jsonl: string;
+		let exitCode: number;
+		if (arm.gateAplus === true) {
+			const plus = await runOmp({
+				cwd,
+				prompt: APLUS_PROMPT,
+				env: baseEnv,
+				extensions: [extensionPath],
 			});
-		});
-		const result = await promise;
+			const candidates = await parseAplusCandidates(extractReport(plus.jsonl).assistantText, cwd);
+			await fs.mkdir(path.join(cwd, ".cache"), { recursive: true });
+			const candidatesPath = path.join(cwd, ".cache", "genie-aplus-candidates.json");
+			await fs.writeFile(candidatesPath, JSON.stringify(candidates), "utf8");
+			await fs.writeFile(path.join(cwd, ".cache", "genie-consent"), "");
+			const gate = await runOmp({
+				cwd,
+				prompt: "/genie-gate",
+				env: { ...baseEnv, GENIE_EVAL_CONSENT: "1", GENIE_V4_CANDIDATES: candidatesPath },
+				extensions: [gateExtensionPath],
+			});
+			jsonl = `${plus.jsonl}\n${gate.jsonl}`;
+			exitCode = gate.code;
+		} else {
+			if (arm.jev) {
+				await fs.mkdir(path.join(cwd, ".cache"), { recursive: true });
+				await fs.writeFile(path.join(cwd, ".cache", "genie-consent"), "");
+			}
+			const env: NodeJS.ProcessEnv = { ...baseEnv };
+			if (arm.jev) env.GENIE_EVAL_CONSENT = "1";
+			const result = await runOmp({
+				cwd,
+				prompt: arm.prompt,
+				env,
+				extensions: [extensionPath],
+			});
+			jsonl = result.jsonl;
+			exitCode = result.code;
+		}
 		return await scoreRun({
 			fixture,
 			arm,
 			repetition,
 			cwd,
-			jsonl: result.jsonl,
-			exitCode: result.code,
+			jsonl,
+			exitCode,
 			wallMs: Date.now() - started,
 		});
 	} finally {
@@ -547,7 +704,7 @@ async function runArm(fixture: Fixture, arm: Arm, repetition: number): Promise<R
 }
 
 function summarize(results: RunResult[], fixtures: Fixture[]): Record<string, unknown> {
-	const arms: ArmId[] = ["A", "A+", "B", "C'"];
+	const arms: ArmId[] = ["A", "A+", "A+G", "B", "C'"];
 	const issueCounts = new Map(fixtures.map(fixture => [fixture.name, fixture.issueCount]));
 	const byArm: Record<string, unknown> = {};
 	for (const arm of arms) {
@@ -633,27 +790,33 @@ async function main(): Promise<void> {
 
 	console.log("measured v2 actuals per run: A $0.004317, B $0.017418, C $0.015397");
 	for (const arm of arms) console.log(`estimate ${arm.id}: $${arm.estimateUsd.toFixed(6)} per run`);
+	const capUsd = Number(envValue("GENIE_V3_TOTAL_CAP") ?? String(CAP_USD));
 	const projected = fixtures.reduce(
 		(sum, _fixture) => sum + arms.reduce((armSum, arm) => armSum + arm.estimateUsd * repetitions, 0),
 		0,
 	);
 	console.log(`fixtures: ${fixtures.map(fixture => `${fixture.name}(${fixture.split})`).join(", ")}`);
 	console.log(`arms: ${arms.map(arm => arm.id).join(", ")}; repetitions: ${repetitions}`);
-	console.log(`projected spend: $${projected.toFixed(4)}; hard cap: $${CAP_USD.toFixed(2)}`);
-	if (projected > CAP_USD) throw new Error(`projected spend $${projected.toFixed(2)} exceeds the $${CAP_USD} cap`);
+	console.log(`projected spend: $${projected.toFixed(4)}; hard cap: $${capUsd.toFixed(2)}`);
+	if (projected > capUsd) throw new Error(`projected spend $${projected.toFixed(2)} exceeds the $${capUsd} cap`);
 
 	await fs.mkdir(runsDir, { recursive: true });
 	const stamp = new Date().toISOString().replace(/[:.]/gu, "-");
 	const rawPath = path.join(runsDir, `v3-${stamp}.jsonl`);
 	const summaryPath = path.join(runsDir, `v3-${stamp}-summary.json`);
 	const results: RunResult[] = [];
+	let spentUsd = 0;
 	for (const fixture of fixtures) {
 		for (const arm of arms) {
 			for (let repetition = 1; repetition <= repetitions; repetition += 1) {
 				const label = `${fixture.name} ${arm.id} rep ${repetition}`;
+				if (spentUsd + arm.estimateUsd > capUsd) {
+					throw new Error(`stopping before ${label}: $${spentUsd.toFixed(6)} spent plus the estimate exceeds the $${capUsd} cap`);
+				}
 				try {
 					const result = await runArm(fixture, arm, repetition);
 					results.push(result);
+					spentUsd += result.costUsd;
 					await fs.appendFile(rawPath, `${JSON.stringify(result)}\n`, "utf8");
 					console.log(
 						`${label}: ${result.ok ? "ok" : "no-report"} hits=${result.hits.length} file=${result.hitsFileOnly.length} recs=${result.recommendations} gate=${result.gateCleared ?? "-"}/${result.gateRejected ?? "-"} cost=$${result.costUsd.toFixed(6)} ${Math.round(result.wallMs / 1000)}s`,
@@ -688,6 +851,9 @@ async function main(): Promise<void> {
 					results.push(result);
 					await fs.appendFile(rawPath, `${JSON.stringify(result)}\n`, "utf8");
 					console.log(`${label}: FAILED ${result.error ?? ""}`);
+				}
+				if (spentUsd > capUsd) {
+					throw new Error(`stopping after ${label}: actual spend $${spentUsd.toFixed(6)} exceeds the $${capUsd} cap`);
 				}
 			}
 		}
