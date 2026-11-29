@@ -15,10 +15,11 @@ Last updated: 2026-11-29. Core extension and Jev adapter are separate claims.
 | Route probe | 19.3.0 | `scripts/judge-route-probe.ts`; native, 369 ms, 402 input / 71 output, $0.000016884 | **VERIFIED** |
 | v3 held-out evaluation | 19.3.0 | 36 valid runs (3 repetitions × 4 fixtures × 3 arms); C' passed 4/4 pre-registered criteria vs B; A+ beat C' on recall and cost | **VERIFIED** (synthetic suite) |
 | Second stronger chat model | 19.3.0 | `omp models --json --kind all` lists one chat model: `dolphin/deepseek-ai/DeepSeek-V4.1-Flash` | **NOT RUN** (no second model available) |
-| Interactive TUI consent dialog | 19.3.0 | Not completed live; deterministic tests use a fake UI | UNVERIFIED (live UI) |
+| Interactive TUI consent dialog | 19.3.0 | Real TUI in an isolated temp `USERPROFILE`/home on a dummy fixture: dialog named destination and fixed state, decline returned `Consent was declined`, accept returned `VERIFIED`, `typesafe/jev-1.14.0`, native, 544 ms, $0.000018; OMP user config/auth hashes unchanged | **VERIFIED** (live UI) |
 
 The capability probe is not a Jev request. The doctor and route probe are. They prove the network path
-and answer-id validation; they do not prove the interactive TUI dialog was exercised live.
+and answer-id validation. The interactive row is a real TUI session: the decline path and the accept
+path were both exercised, and no OMP global/user config or credential file changed.
 
 ## Version table
 

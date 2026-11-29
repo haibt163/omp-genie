@@ -563,7 +563,7 @@ exercised on Windows only.
 | `/genie doctor` headless | `omp --mode json -p "/genie doctor"` | route and credential reported; nothing sent; exact TUI instruction | VERIFIED |
 | `/genie doctor` live | marked temp fixture + `GENIE_EVAL_CONSENT=1` | native; 365 ms; all three ids; usage/cost | VERIFIED (harness consent) |
 | Jev triage pipeline | `/genie` on `security-token` fixture | 3 requests; 16,547 input / 2,271 output; $0.000695 Jev; one finding downgraded on support 0.30 | VERIFIED |
-| Interactive TUI consent | manual TUI attempt | Not completed; dialog path covered by fake-UI tests | UNVERIFIED (live UI) |
+| Interactive TUI consent | real TUI in isolated temp `USERPROFILE`/home, dummy fixture | Dialog named `typesafe/jev-1.14.0` and the fixed state; decline returned `Consent was declined`; accept returned `VERIFIED`, 544 ms, $0.000018; real OMP config/auth hashes unchanged | VERIFIED (live UI) |
 
 The route decision, TypeSafe limits, and credential steps are in `docs/typesafe.md`. The evaluation
 v2 pre-registration is `docs/evals-v2-plan.md`.
