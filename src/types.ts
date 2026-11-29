@@ -161,6 +161,10 @@ export interface JudgeOutcome {
 	kind?: "native" | "prompted" | "unknown";
 	usage?: JudgeUsage;
 	byCandidate?: JudgeCandidateAnswers[];
+	answerIds?: string[];
+	validation?: "all_answer_ids_present";
+	untestedVersion?: boolean;
+	versionWarning?: string;
 }
 
 export interface ScoreBreakdown {

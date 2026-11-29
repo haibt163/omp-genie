@@ -79,8 +79,14 @@ function judgeSection(evaluation: CandidateEvaluation, outcome: JudgeOutcome): s
 		`**Independent judge:** ${backend} — ${kind}.`,
 		`- Generic-advice probability: ${percent(answers.generic)} (cap applies at 65.0%).`,
 		`- Evidence-support probability: ${percent(answers.support)}.`,
-		`- Impact score: ${answers.impact.score.toFixed(2)}/4 (confidence ${answers.impact.confidence.toFixed(2)}).`,
+		`- Impact score: ${answers.impact.score.toFixed(2)}/4 (confidence ${answers.impact.confidence.toFixed(2)}). Advisory/display-only; it is not used in the heuristic total.`,
 	];
+	if (outcome.answerIds !== undefined) {
+		lines.push(`- Answer ids: ${outcome.answerIds.length} expected, all present and validated.`);
+	}
+	if (outcome.untestedVersion === true) {
+		lines.push(`- ${clean(outcome.versionWarning ?? "UNTESTED OMP VERSION")}. Capability checks passed.`);
+	}
 	if (outcome.usage !== undefined) {
 		const cost = outcome.usage.costUsd === undefined
 			? "cost not reported"
@@ -168,9 +174,19 @@ export function formatReport(
 	evaluations: CandidateEvaluation[],
 	outcome: JudgeOutcome,
 	interactive: boolean,
+	version: string,
+	mainModel?: { provider: string; id: string },
 ): string {
 	const lines: string[] = [];
 	lines.push(`# OMP Genie — ${focusLabel(input.focus)}`);
+	lines.push("");
+	lines.push(
+		"**Execution mode:** static-only. Genie activated only read, grep, and glob; no shell, package manager, or project script was available.",
+	);
+	lines.push(`**OMP version:** ${clean(version)}.`);
+	lines.push(
+		`**Main model:** ${mainModel === undefined ? "unknown" : `${clean(mainModel.provider)}/${clean(mainModel.id)}`}.`,
+	);
 	lines.push("");
 	lines.push(`**Project goals (as understood):** ${clean(input.projectGoals)}`);
 	lines.push("");
@@ -191,6 +207,11 @@ export function formatReport(
 		lines.push(
 			`**Independent judgement used:** ${clean(outcome.api ?? "unknown")} / ${clean(outcome.provider ?? "unknown")} / ${clean(outcome.model ?? "unknown")}.`,
 		);
+		if (outcome.untestedVersion === true) {
+			lines.push(
+				`**Judge compatibility:** ${clean(outcome.versionWarning ?? "UNTESTED OMP VERSION")}. Capability checks passed; the adapter is not validated on this version.`,
+			);
+		}
 	} else if (evaluations.length === 0) {
 		lines.push("**Independent judgement:** not requested — no candidates to judge.");
 	} else {

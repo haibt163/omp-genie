@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { baseCandidate, baseInput, fakeContext, fakeProbe } from "./helpers.ts";
 import { rankCandidates } from "../src/tool.ts";
+import { parseGenieArgs } from "../src/safety.ts";
 import type { GenieInput } from "../src/types.ts";
 
 async function withProject(run: (cwd: string) => Promise<void>): Promise<void> {
@@ -192,5 +193,48 @@ test("rejects subagents and handles zero candidates", async () => {
 		assert.equal(emptyResult.ok, true);
 		assert.match(emptyResult.report, /No evidence-backed candidates/u);
 		assert.equal(main.ui.confirmCalls, 0);
+	});
+});
+
+test("verification is not a mode and unknown options are rejected", () => {
+	const result = parseGenieArgs("--verify");
+	assert.equal(result.ok, false);
+	if (!result.ok) assert.match(result.error, /Unknown option/u);
+});
+
+test("discloses an untested OMP version and the configured fallback candidates", async () => {
+	await withProject(async cwd => {
+		const { ctx, ui } = fakeContext({ cwd, confirmResult: true });
+		const probe = {
+			...fakeProbe(["c1"]),
+			untestedVersion: true,
+			versionWarning: "UNTESTED OMP VERSION 19.3.0; the judge adapter is validated only on 19.2.1",
+			fallbacks: [
+				{
+					provider: "judge-provider",
+					id: "judge-model",
+					api: "test",
+					baseUrl: "https://judge.example/v1",
+				},
+				{
+					provider: "fallback-provider",
+					id: "fallback-model",
+					api: "openai-completions",
+					baseUrl: "https://fallback.example/v1?key=secret",
+				},
+			],
+			fallbackSource: "OMP's judge model-role chain",
+		};
+		const result = await rankCandidates(structuredClone(baseInput()), ctx, undefined, {
+			version: "19.3.0",
+			probeJudge: async () => probe,
+		});
+		assert.equal(result.ok, true);
+		assert.match(ui.confirmMessage ?? "", /UNTESTED OMP VERSION 19\.3\.0/u);
+		assert.match(ui.confirmMessage ?? "", /Configured candidates OMP may try next/u);
+		assert.match(ui.confirmMessage ?? "", /fallback-provider\/fallback-model/u);
+		assert.match(ui.confirmMessage ?? "", /fallback\.example/u);
+		assert.doesNotMatch(ui.confirmMessage ?? "", /key=secret/u);
+		assert.match(result.report, /Judge compatibility:\*\* UNTESTED OMP VERSION 19\.3\.0/u);
 	});
 });

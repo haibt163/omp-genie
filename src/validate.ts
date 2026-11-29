@@ -376,6 +376,12 @@ export function parseGenieInput(raw: unknown): ValidationResult {
 	}
 	return {
 		ok: true,
-		value: { projectGoals, focus, assumptions, lenses, candidates },
+		value: {
+			projectGoals,
+			focus,
+			assumptions,
+			lenses,
+			candidates,
+		},
 	};
 }
