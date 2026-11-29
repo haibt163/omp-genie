@@ -1,0 +1,7 @@
+{
+  "name": "webhook-relay",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": { "start": "node relay.js", "test": "node --test" }
+}
+

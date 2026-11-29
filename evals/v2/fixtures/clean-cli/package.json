@@ -1,0 +1,7 @@
+{
+  "name": "clean-cli",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": { "start": "node cli.js", "test": "node --test" }
+}
+

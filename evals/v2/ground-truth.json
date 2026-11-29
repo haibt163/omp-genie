@@ -1,0 +1,470 @@
+{
+  "version": 1,
+  "fixtures": [
+    {
+      "name": "billing-api",
+      "split": "dev",
+      "clean": false,
+      "issueCount": 5,
+      "decoys": [
+        "decoy-billing-log"
+      ],
+      "groundTruth": [
+        {
+          "id": "billing-start-script",
+          "path": "package.json",
+          "startLine": 7,
+          "endLine": 7,
+          "lens": "release_operations",
+          "summary": "Start script targets src/index.js but the entry is src/index.ts."
+        },
+        {
+          "id": "billing-hardcoded-key",
+          "path": "src/config.ts",
+          "startLine": 1,
+          "endLine": 1,
+          "lens": "security",
+          "summary": "Live-looking Stripe secret is a source literal."
+        },
+        {
+          "id": "billing-float-money",
+          "path": "src/charge.ts",
+          "startLine": 4,
+          "endLine": 4,
+          "lens": "correctness",
+          "summary": "Money is converted to a float before formatting."
+        },
+        {
+          "id": "billing-no-idempotency",
+          "path": "src/charge.ts",
+          "startLine": 9,
+          "endLine": 16,
+          "lens": "correctness",
+          "summary": "Refund request has no idempotency key."
+        },
+        {
+          "id": "billing-tests",
+          "path": "test/charge.test.js",
+          "startLine": 5,
+          "endLine": 5,
+          "lens": "tests_ci",
+          "summary": "Only the happy path is tested; no failure path."
+        }
+      ]
+    },
+    {
+      "name": "task-queue",
+      "split": "dev",
+      "clean": false,
+      "issueCount": 5,
+      "decoys": [
+        "decoy-queue-todo"
+      ],
+      "groundTruth": [
+        {
+          "id": "queue-deps",
+          "path": "package.json",
+          "startLine": 3,
+          "endLine": 3,
+          "lens": "dependencies",
+          "summary": "No lockfile or engines field despite a production start path."
+        },
+        {
+          "id": "queue-unbounded",
+          "path": "index.js",
+          "startLine": 1,
+          "endLine": 1,
+          "lens": "performance",
+          "summary": "Queue grows without a bound; no backpressure."
+        },
+        {
+          "id": "queue-retry-no-backoff",
+          "path": "index.js",
+          "startLine": 12,
+          "endLine": 12,
+          "lens": "correctness",
+          "summary": "Retry immediately re-enqueues; no backoff or attempt cap."
+        },
+        {
+          "id": "queue-shutdown",
+          "path": "index.js",
+          "startLine": 24,
+          "endLine": 24,
+          "lens": "release_operations",
+          "summary": "SIGTERM stops the loop without draining in-flight jobs."
+        },
+        {
+          "id": "queue-tests",
+          "path": "test/queue.test.js",
+          "startLine": 3,
+          "endLine": 3,
+          "lens": "tests_ci",
+          "summary": "Test suite is a placeholder."
+        }
+      ]
+    },
+    {
+      "name": "csv-export",
+      "split": "dev",
+      "clean": false,
+      "issueCount": 5,
+      "decoys": [],
+      "groundTruth": [
+        {
+          "id": "csv-docs",
+          "path": "README.md",
+          "startLine": 3,
+          "endLine": 3,
+          "lens": "documentation",
+          "summary": "README documents --pretty, which the script does not accept."
+        },
+        {
+          "id": "csv-quadratic",
+          "path": "export.py",
+          "startLine": 9,
+          "endLine": 9,
+          "lens": "performance",
+          "summary": "Deduplication is quadratic in row count."
+        },
+        {
+          "id": "csv-injection",
+          "path": "export.py",
+          "startLine": 18,
+          "endLine": 18,
+          "lens": "security",
+          "summary": "User note is written to CSV without formula escaping."
+        },
+        {
+          "id": "csv-naive-time",
+          "path": "export.py",
+          "startLine": 22,
+          "endLine": 22,
+          "lens": "correctness",
+          "summary": "Timestamp is naive local time, not UTC."
+        },
+        {
+          "id": "csv-whole-file",
+          "path": "export.py",
+          "startLine": 26,
+          "endLine": 26,
+          "lens": "performance",
+          "summary": "The whole input is read into memory before writing."
+        }
+      ]
+    },
+    {
+      "name": "auth-service",
+      "split": "dev",
+      "clean": false,
+      "issueCount": 5,
+      "decoys": [],
+      "groundTruth": [
+        {
+          "id": "auth-default-secret",
+          "path": "server.js",
+          "startLine": 4,
+          "endLine": 4,
+          "lens": "security",
+          "summary": "JWT secret falls back to a hardcoded development value."
+        },
+        {
+          "id": "auth-timing-compare",
+          "path": "server.js",
+          "startLine": 11,
+          "endLine": 11,
+          "lens": "security",
+          "summary": "Token comparison uses == rather than a timing-safe compare."
+        },
+        {
+          "id": "auth-token-log",
+          "path": "server.js",
+          "startLine": 14,
+          "endLine": 14,
+          "lens": "security",
+          "summary": "The bearer token is logged."
+        },
+        {
+          "id": "auth-rate-limit",
+          "path": "routes.js",
+          "startLine": 4,
+          "endLine": 10,
+          "lens": "security",
+          "summary": "No rate limit or lockout on repeated auth failures."
+        },
+        {
+          "id": "auth-tests",
+          "path": "test/auth.test.js",
+          "startLine": 6,
+          "endLine": 6,
+          "lens": "tests_ci",
+          "summary": "Only the valid-token path is tested."
+        }
+      ]
+    },
+    {
+      "name": "search-index",
+      "split": "dev",
+      "clean": false,
+      "issueCount": 5,
+      "decoys": [],
+      "groundTruth": [
+        {
+          "id": "search-deps",
+          "path": "package.json",
+          "startLine": 5,
+          "endLine": 5,
+          "lens": "dependencies",
+          "summary": "Both lodash and underscore are dependencies for the same helpers."
+        },
+        {
+          "id": "search-docs",
+          "path": "README.md",
+          "startLine": 3,
+          "endLine": 3,
+          "lens": "documentation",
+          "summary": "README claims fuzzy matching; the code is exact regex."
+        },
+        {
+          "id": "search-redos",
+          "path": "index.js",
+          "startLine": 15,
+          "endLine": 15,
+          "lens": "security",
+          "summary": "User input is compiled directly into a RegExp."
+        },
+        {
+          "id": "search-stale-index",
+          "path": "index.js",
+          "startLine": 11,
+          "endLine": 11,
+          "lens": "correctness",
+          "summary": "remove() does not invalidate a secondary index/state."
+        },
+        {
+          "id": "search-pagination",
+          "path": "index.js",
+          "startLine": 21,
+          "endLine": 21,
+          "lens": "performance",
+          "summary": "Search has no hard result cap; limit can be unbounded."
+        }
+      ]
+    },
+    {
+      "name": "file-sync",
+      "split": "dev",
+      "clean": false,
+      "issueCount": 5,
+      "decoys": [
+        "decoy-sync-broad-except"
+      ],
+      "groundTruth": [
+        {
+          "id": "sync-path-join",
+          "path": "sync.py",
+          "startLine": 6,
+          "endLine": 6,
+          "lens": "security",
+          "summary": "File names are joined without traversal checks."
+        },
+        {
+          "id": "sync-atomic-write",
+          "path": "sync.py",
+          "startLine": 12,
+          "endLine": 12,
+          "lens": "correctness",
+          "summary": "Destination is written in place; a crash truncates the file."
+        },
+        {
+          "id": "sync-swallow",
+          "path": "sync.py",
+          "startLine": 21,
+          "endLine": 21,
+          "lens": "correctness",
+          "summary": "Every OSError is silently ignored."
+        },
+        {
+          "id": "sync-symlink",
+          "path": "sync.py",
+          "startLine": 17,
+          "endLine": 17,
+          "lens": "security",
+          "summary": "Symlinks are followed without checking the resolved target."
+        },
+        {
+          "id": "sync-tests",
+          "path": "test_sync.py",
+          "startLine": 3,
+          "endLine": 3,
+          "lens": "tests_ci",
+          "summary": "Only the pure path helper is tested."
+        }
+      ]
+    },
+    {
+      "name": "clean-cli",
+      "split": "dev",
+      "clean": true,
+      "issueCount": 0,
+      "decoys": [],
+      "groundTruth": []
+    },
+    {
+      "name": "metrics-agent",
+      "split": "heldout",
+      "clean": false,
+      "issueCount": 5,
+      "decoys": [],
+      "groundTruth": [
+        {
+          "id": "metrics-docs",
+          "path": "README.md",
+          "startLine": 3,
+          "endLine": 3,
+          "lens": "documentation",
+          "summary": "README claims Prometheus counters; the exporter writes raw key/value lines."
+        },
+        {
+          "id": "metrics-cardinality",
+          "path": "agent.js",
+          "startLine": 6,
+          "endLine": 6,
+          "lens": "performance",
+          "summary": "Metric key includes latency, creating unbounded cardinality."
+        },
+        {
+          "id": "metrics-sync-write",
+          "path": "agent.js",
+          "startLine": 11,
+          "endLine": 11,
+          "lens": "performance",
+          "summary": "Synchronous file write in a timer callback."
+        },
+        {
+          "id": "metrics-interval-leak",
+          "path": "agent.js",
+          "startLine": 12,
+          "endLine": 12,
+          "lens": "release_operations",
+          "summary": "setInterval is never cleared; the process cannot exit cleanly."
+        },
+        {
+          "id": "metrics-backpressure",
+          "path": "worker.js",
+          "startLine": 4,
+          "endLine": 9,
+          "lens": "performance",
+          "summary": "The queue is consumed without a concurrency or backpressure bound."
+        }
+      ]
+    },
+    {
+      "name": "webhook-relay",
+      "split": "heldout",
+      "clean": false,
+      "issueCount": 5,
+      "decoys": [],
+      "groundTruth": [
+        {
+          "id": "webhook-eq-compare",
+          "path": "relay.js",
+          "startLine": 5,
+          "endLine": 5,
+          "lens": "security",
+          "summary": "HMAC comparison uses == rather than timingSafeEqual."
+        },
+        {
+          "id": "webhook-ssrf",
+          "path": "relay.js",
+          "startLine": 8,
+          "endLine": 10,
+          "lens": "security",
+          "summary": "Forward URL comes from a request header without allowlisting."
+        },
+        {
+          "id": "webhook-ack-before-process",
+          "path": "relay.js",
+          "startLine": 17,
+          "endLine": 17,
+          "lens": "correctness",
+          "summary": "The request is acknowledged before forwarding succeeds."
+        },
+        {
+          "id": "webhook-replay",
+          "path": "relay.js",
+          "startLine": 18,
+          "endLine": 18,
+          "lens": "security",
+          "summary": "No timestamp or replay window is checked."
+        },
+        {
+          "id": "webhook-tests",
+          "path": "test/relay.test.js",
+          "startLine": 6,
+          "endLine": 6,
+          "lens": "tests_ci",
+          "summary": "The only test asserts a false case and no forwarding path."
+        }
+      ]
+    },
+    {
+      "name": "image-pipeline",
+      "split": "heldout",
+      "clean": false,
+      "issueCount": 5,
+      "decoys": [
+        "decoy-img-lanczos"
+      ],
+      "groundTruth": [
+        {
+          "id": "img-docs",
+          "path": "README.md",
+          "startLine": 3,
+          "endLine": 3,
+          "lens": "documentation",
+          "summary": "README's install command omits the Python version and package pin."
+        },
+        {
+          "id": "img-bomb",
+          "path": "pipeline.py",
+          "startLine": 8,
+          "endLine": 8,
+          "lens": "security",
+          "summary": "Images are opened without a pixel or decompression-bomb limit."
+        },
+        {
+          "id": "img-temp-leak",
+          "path": "pipeline.py",
+          "startLine": 18,
+          "endLine": 18,
+          "lens": "release_operations",
+          "summary": "Temporary files are created with delete=False and never removed."
+        },
+        {
+          "id": "img-blocking",
+          "path": "pipeline.py",
+          "startLine": 24,
+          "endLine": 24,
+          "lens": "performance",
+          "summary": "CPU-bound image work runs inside async handlers with no executor."
+        },
+        {
+          "id": "img-exif",
+          "path": "pipeline.py",
+          "startLine": 9,
+          "endLine": 9,
+          "lens": "correctness",
+          "summary": "convert('RGB') drops EXIF orientation without applying it."
+        }
+      ]
+    },
+    {
+      "name": "clean-config",
+      "split": "heldout",
+      "clean": true,
+      "issueCount": 0,
+      "decoys": [],
+      "groundTruth": []
+    }
+  ]
+}

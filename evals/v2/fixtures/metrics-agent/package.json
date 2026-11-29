@@ -1,0 +1,7 @@
+{
+  "name": "metrics-agent",
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": { "start": "node agent.js" }
+}
+
