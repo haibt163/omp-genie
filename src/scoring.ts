@@ -4,15 +4,28 @@ import type {
 	Classification,
 	EvidenceSummary,
 	FinalEvidenceStatus,
-	JudgeCandidateAnswers,
+	JevObservationAnswers,
 	ScoreBreakdown,
 } from "./types.ts";
 
-export const WEIGHTS = {
-	impact: 30,
-	alignment: 30,
+/**
+ * Probabilities and normalized local evidence feed most of the score. The main
+ * model keeps a reduced 20-point share. These weights are provisional, tuned on
+ * the development fixtures only, and are a heuristic — not calibrated risk.
+ */
+export const JEV_WEIGHTS = {
+	specificity: 15,
+	support: 15,
+	actionable: 10,
+	severity: 15,
 	evidence: 25,
-	feasibility: 15,
+	mainModel: 20,
+} as const;
+
+/** Reduced mode: no Jev call was made, so rank on checked evidence and the main model. */
+export const REDUCED_WEIGHTS = {
+	evidence: 40,
+	mainModel: 60,
 } as const;
 
 export const GENERIC_PROBABILITY_CAP = 0.65;
@@ -21,7 +34,10 @@ export const GENERIC_SCORE_CAP = 40;
 export const OWNER_DECISION_MIN_SCORE = 50;
 export const MUST_FIX_MIN_SCORE = 70;
 export const MUST_FIX_MIN_IMPACT = 4;
-export const JUDGE_SUPPORT_CONFLICT_MAX = 0.35;
+export const MUST_FIX_MIN_JEV_SEVERITY = 0.6;
+export const JEV_SUPPORT_CONFLICT_MAX = 0.35;
+export const JEV_SUPPORT_WEAK_MAX = 0.5;
+export const DUPLICATE_CHOICE_MIN_PROBABILITY = 0.6;
 
 export function evidenceStrength(summary: EvidenceSummary): number {
 	if (summary.quoteCount >= 3) return 5;
@@ -35,36 +51,64 @@ export function evidenceStrength(summary: EvidenceSummary): number {
 export function finalEvidenceStatus(
 	claimed: CandidateInput["evidenceStatus"],
 	summary: EvidenceSummary,
-	judgeSupport: number | undefined,
+	jevSupport: number | undefined,
 ): FinalEvidenceStatus {
 	if (summary.failedCount > 0) return "CONFLICTING / INSUFFICIENT";
-	if (judgeSupport !== undefined && judgeSupport <= JUDGE_SUPPORT_CONFLICT_MAX) {
+	if (jevSupport !== undefined && jevSupport <= JEV_SUPPORT_CONFLICT_MAX) {
 		return "CONFLICTING / INSUFFICIENT";
 	}
 	if (claimed === "CONFLICTING_INSUFFICIENT") return "CONFLICTING / INSUFFICIENT";
 	if (claimed === "UNVERIFIED") return "UNVERIFIED";
+	if (jevSupport !== undefined && jevSupport < JEV_SUPPORT_WEAK_MAX) return "UNVERIFIED";
 	if (summary.quoteCount + summary.rangeCount === 0) return "UNVERIFIED";
 	return "VERIFIED";
 }
 
-export function computeScore(candidate: CandidateInput, strength: number): ScoreBreakdown {
-	const impact = ((candidate.impact - 1) / 4) * WEIGHTS.impact;
-	const alignment = ((candidate.alignment - 1) / 4) * WEIGHTS.alignment;
-	const evidence = ((strength - 1) / 4) * WEIGHTS.evidence;
-	const feasibility = ((candidate.feasibility - 1) / 4) * WEIGHTS.feasibility;
-	return { impact, alignment, evidence, feasibility, total: Math.round(impact + alignment + evidence + feasibility) };
+function mainModelScore(candidate: CandidateInput, weight: number): number {
+	const average = (candidate.impact + candidate.alignment + candidate.feasibility) / 3;
+	return ((average - 1) / 4) * weight;
+}
+
+export function computeScore(
+	candidate: CandidateInput,
+	strength: number,
+	jev: JevObservationAnswers | undefined,
+): ScoreBreakdown {
+	const evidenceNorm = (strength - 1) / 4;
+	if (jev === undefined) {
+		const evidence = evidenceNorm * REDUCED_WEIGHTS.evidence;
+		const mainModel = mainModelScore(candidate, REDUCED_WEIGHTS.mainModel);
+		return { evidence, mainModel, total: Math.round(evidence + mainModel) };
+	}
+	const jevSpecificity = jev.specific * JEV_WEIGHTS.specificity;
+	const jevSupport = jev.support * JEV_WEIGHTS.support;
+	const jevActionable = jev.actionable * JEV_WEIGHTS.actionable;
+	const jevSeverity = jev.severity * JEV_WEIGHTS.severity;
+	const evidence = evidenceNorm * JEV_WEIGHTS.evidence;
+	const mainModel = mainModelScore(candidate, JEV_WEIGHTS.mainModel);
+	return {
+		jevSpecificity,
+		jevSupport,
+		jevActionable,
+		jevSeverity,
+		evidence,
+		mainModel,
+		total: Math.round(jevSpecificity + jevSupport + jevActionable + jevSeverity + evidence + mainModel),
+	};
 }
 
 export function applyGenericCap(
 	score: number,
-	judged: boolean,
-	genericProbability: number | undefined,
+	jev: JevObservationAnswers | undefined,
 	selfRisk: number,
 ): { total: number; applied: boolean; basis?: "independent" | "self_assessment" } {
-	if (judged && genericProbability !== undefined && genericProbability >= GENERIC_PROBABILITY_CAP) {
-		return { total: Math.min(score, GENERIC_SCORE_CAP), applied: score > GENERIC_SCORE_CAP, basis: "independent" };
+	if (jev !== undefined) {
+		if (jev.generic >= GENERIC_PROBABILITY_CAP) {
+			return { total: Math.min(score, GENERIC_SCORE_CAP), applied: score > GENERIC_SCORE_CAP, basis: "independent" };
+		}
+		return { total: score, applied: false };
 	}
-	if (!judged && selfRisk >= GENERIC_SELF_RISK_CAP) {
+	if (selfRisk >= GENERIC_SELF_RISK_CAP) {
 		return { total: Math.min(score, GENERIC_SCORE_CAP), applied: score > GENERIC_SCORE_CAP, basis: "self_assessment" };
 	}
 	return { total: score, applied: false };
@@ -73,13 +117,13 @@ export function applyGenericCap(
 export function classify(
 	candidate: CandidateInput,
 	score: number,
+	jev: JevObservationAnswers | undefined,
 ): Classification {
 	if (candidate.ownerDecision !== undefined && score >= OWNER_DECISION_MIN_SCORE) {
 		return "OWNER DECISION REQUIRED";
 	}
-	if (score >= MUST_FIX_MIN_SCORE && candidate.impact >= MUST_FIX_MIN_IMPACT) {
-		return "MUST FIX / VERIFY NOW";
-	}
+	const severeEnough = jev === undefined ? candidate.impact >= MUST_FIX_MIN_IMPACT : jev.severity >= MUST_FIX_MIN_JEV_SEVERITY;
+	if (score >= MUST_FIX_MIN_SCORE && severeEnough) return "MUST FIX / VERIFY NOW";
 	return "FUTURE WORK";
 }
 
@@ -89,7 +133,7 @@ export function buildNextPrompt(
 ): string {
 	if (status === "VERIFIED") return candidate.nextPrompt;
 	const verification = candidate.verifyOrDo
-		.replace(/^before changing anything,?\s*verify:\s*/i, "")
+		.replace(/^before changing anything,?\s*verify:\s*/iu, "")
 		.trim();
 	return `Before changing anything, verify: ${verification}\n\nIf confirmed: ${candidate.nextPrompt}`;
 }
@@ -97,13 +141,12 @@ export function buildNextPrompt(
 export function evaluateCandidate(
 	candidate: CandidateInput,
 	summary: EvidenceSummary,
-	judge: JudgeCandidateAnswers | undefined,
+	jev: JevObservationAnswers | undefined,
 ): CandidateEvaluation {
-	const judged = judge !== undefined;
-	const status = finalEvidenceStatus(candidate.evidenceStatus, summary, judge?.support);
+	const status = finalEvidenceStatus(candidate.evidenceStatus, summary, jev?.support);
 	const strength = evidenceStrength(summary);
-	const base = computeScore(candidate, strength);
-	const capped = applyGenericCap(base.total, judged, judge?.generic, candidate.genericRisk);
+	const base = computeScore(candidate, strength, jev);
+	const capped = applyGenericCap(base.total, jev, candidate.genericRisk);
 	return {
 		candidate,
 		evidence: summary,
@@ -112,9 +155,9 @@ export function evaluateCandidate(
 		score: { ...base, total: capped.total },
 		genericCapApplied: capped.applied,
 		...(capped.basis === undefined ? {} : { genericCapBasis: capped.basis }),
-		classification: classify(candidate, capped.total),
+		classification: classify(candidate, capped.total, jev),
 		nextPrompt: buildNextPrompt(candidate, status),
-		...(judge === undefined ? {} : { judge }),
+		...(jev === undefined ? {} : { jev }),
 	};
 }
 
@@ -122,7 +165,35 @@ export function sortEvaluations(evaluations: CandidateEvaluation[]): CandidateEv
 	return [...evaluations].sort((left, right) => {
 		if (right.score.total !== left.score.total) return right.score.total - left.score.total;
 		if (right.evidenceStrength !== left.evidenceStrength) return right.evidenceStrength - left.evidenceStrength;
+		const leftSeverity = left.jev?.severity ?? 0;
+		const rightSeverity = right.jev?.severity ?? 0;
+		if (rightSeverity !== leftSeverity) return rightSeverity - leftSeverity;
 		if (right.candidate.impact !== left.candidate.impact) return right.candidate.impact - left.candidate.impact;
 		return left.candidate.title.localeCompare(right.candidate.title);
 	});
+}
+
+/**
+ * Keep the highest-ranked member of each Jev duplicate cluster. Input is
+ * already sorted; a lower-ranked observation is marked with the id it repeats
+ * and removed from the ranking, never silently merged into another title.
+ */
+export function dropDuplicateEvaluations(evaluations: CandidateEvaluation[]): CandidateEvaluation[] {
+	const seen = new Map<string, CandidateEvaluation>();
+	const kept: CandidateEvaluation[] = [];
+	for (const evaluation of evaluations) {
+		const key = evaluation.candidate.id;
+		if (seen.has(key)) continue;
+		const duplicateOf = evaluation.duplicateOf;
+		if (duplicateOf !== undefined && seen.has(duplicateOf)) {
+			const original = seen.get(duplicateOf);
+			if (original !== undefined) {
+				original.duplicates = [...(original.duplicates ?? []), evaluation.candidate.id];
+			}
+			continue;
+		}
+		seen.set(key, evaluation);
+		kept.push(evaluation);
+	}
+	return kept;
 }

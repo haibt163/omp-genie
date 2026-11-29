@@ -2,21 +2,21 @@ import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { verifyAllEvidence } from "./evidence.ts";
 import {
 	FALLBACK_SOURCE,
-	buildJudgeQuestions,
-	buildJudgeState,
 	judgeDestination,
 	probeJudge as defaultProbeJudge,
-	runJudge,
 	type JudgeModelInfo,
 	type JudgeProbe,
 } from "./judge.ts";
+import { runJevTriage, type JevTriageResult } from "./jev.ts";
+import { evalConsentGranted } from "./eval-consent.ts";
 import { formatReport, storedReport } from "./report.ts";
-import { evaluateCandidate, sortEvaluations } from "./scoring.ts";
+import { dropDuplicateEvaluations, evaluateCandidate, sortEvaluations } from "./scoring.ts";
 import type { CandidateEvaluation, GenieInput, JudgeOutcome, RankingResult } from "./types.ts";
 import { parseGenieInput } from "./validate.ts";
 import { sanitizeText } from "./sanitize.ts";
 
-export const MAX_JUDGE_STATE_BYTES = 16 * 1024;
+/** One Jev chunk state plus questions must stay well under TypeSafe's 64 KiB request limit. */
+export const MAX_JEV_STATE_BYTES = 32 * 1024;
 
 export interface RankOptions {
 	version: string;
@@ -37,7 +37,7 @@ function validationFailure(errors: string[]): RankingResult {
 }
 
 function degraded(reason: string): JudgeOutcome {
-	return { status: "degraded", reason };
+	return { status: "degraded", route: "reduced", reason };
 }
 
 function sameJudgeRoute(left: JudgeModelInfo, right: JudgeModelInfo): boolean {
@@ -49,20 +49,16 @@ function sameJudgeRoute(left: JudgeModelInfo, right: JudgeModelInfo): boolean {
 	);
 }
 
-function consensusMessage(
-	input: GenieInput,
-	probe: JudgeProbe,
-	bytes: number,
-): string {
+function consentMessage(input: GenieInput, probe: JudgeProbe, bytes: number, requests: number): string {
 	const destination = probe.primary === undefined ? "unknown" : judgeDestination(probe.primary);
 	const lines = [
-		"OMP Genie will send sanitised project evidence to OMP's configured independent judge.",
+		"OMP Genie will send sanitised project observations to TypeSafe Jev through OMP's configured judge route.",
 		"",
 	];
 	if (probe.untestedVersion === true) {
 		lines.push(
 			`**${probe.versionWarning ?? "UNTESTED OMP VERSION"}**`,
-			"All capability checks passed, but this adapter has not been exercised on this OMP version.",
+			"All capability checks passed, but this route has not been exercised on this OMP version.",
 			"",
 		);
 	}
@@ -79,11 +75,12 @@ function consensusMessage(
 		lines.push("", `Fallback route: ${probe.fallbackSource ?? FALLBACK_SOURCE}.`, "Another provider may answer.");
 	}
 	lines.push(
-		"If the configured chain has no native judge candidate, OMP may append the active session model.",
 		"",
-		`Evidence: project goals, lens results, and ${input.candidates.length} candidate(s) with paths, line ranges, and short redacted quotes (about ${bytes} bytes).`,
-		"No conversation, full files, images, or next prompts are sent.",
-		"Redaction is best-effort; secrets may remain.",
+		`Observations: ${input.candidates.length}, one Jev triage batch per up to 8 observations (${requests} request(s)).`,
+		`Payload: project goals, focus, assumptions, titles, claims, and paths/line ranges/short redacted quotes (about ${bytes} bytes total across batches).`,
+		"Categories: project goals, lens-level observation text, file paths, line ranges, redacted evidence quotes.",
+		"No conversation, full files, images, system prompts, or exact next prompts are sent.",
+		"Redaction is best-effort; secrets may remain. TypeSafe documents that it does not train on customer requests.",
 		"",
 		"Proceed?",
 	);
@@ -99,7 +96,8 @@ function detailsFor(
 	return {
 		focus: input.focus,
 		interactive,
-		candidateCount: input.candidates.length,
+		observationCount: input.candidates.length,
+		rankedCount: evaluations.length,
 		recommendations: evaluations.slice(0, 3).map(evaluation => ({
 			title: sanitizeText(evaluation.candidate.title).text,
 			classification: evaluation.classification,
@@ -108,9 +106,23 @@ function detailsFor(
 			evidenceStrength: evaluation.evidenceStrength,
 			genericCapApplied: evaluation.genericCapApplied,
 			nextPrompt: sanitizeText(evaluation.nextPrompt).text,
+			...(evaluation.jev === undefined
+				? {}
+				: {
+						jev: {
+							specific: evaluation.jev.specific,
+							support: evaluation.jev.support,
+							generic: evaluation.jev.generic,
+							actionable: evaluation.jev.actionable,
+							severity: evaluation.jev.severity,
+							severityChoice: evaluation.jev.severityChoice,
+						},
+					}),
+			...(evaluation.duplicates === undefined ? {} : { duplicates: evaluation.duplicates }),
 		})),
 		judge: {
 			status: outcome.status,
+			...(outcome.route === undefined ? {} : { route: outcome.route }),
 			...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
 			...(outcome.api === undefined ? {} : { api: outcome.api }),
 			...(outcome.provider === undefined ? {} : { provider: outcome.provider }),
@@ -119,9 +131,35 @@ function detailsFor(
 			...(outcome.usage === undefined ? {} : { usage: outcome.usage }),
 			...(outcome.answerIds === undefined ? {} : { answerIds: outcome.answerIds }),
 			...(outcome.validation === undefined ? {} : { validation: outcome.validation }),
+			...(outcome.requests === undefined ? {} : { requests: outcome.requests }),
+			...(outcome.duplicateClusters === undefined ? {} : { duplicateClusters: outcome.duplicateClusters }),
 			...(outcome.untestedVersion === undefined ? {} : { untestedVersion: outcome.untestedVersion }),
 			...(outcome.versionWarning === undefined ? {} : { versionWarning: outcome.versionWarning }),
 		},
+	};
+}
+
+function outcomeFromTriage(triage: JevTriageResult, probe: JudgeProbe, evalConsent: boolean): JudgeOutcome {
+	return {
+		status: "judged",
+		route: "jev",
+		api: triage.api,
+		provider: triage.provider,
+		model: triage.model,
+		kind: triage.kind,
+		usage: triage.usage,
+		byObservation: triage.answers,
+		duplicateClusters: triage.clusters,
+		answerIds: triage.answerIds,
+		validation: "all_answer_ids_present",
+		requests: triage.requests,
+		...(evalConsent ? { evalConsent: true } : {}),
+		...(probe.untestedVersion === true
+			? {
+					untestedVersion: true,
+					...(probe.versionWarning === undefined ? {} : { versionWarning: probe.versionWarning }),
+				}
+			: {}),
 	};
 }
 
@@ -142,6 +180,7 @@ export async function rankCandidates(
 	if (!parsed.ok) return validationFailure(parsed.errors);
 	const input = parsed.value;
 	const interactive = ctx.mode === "tui" && ctx.hasUI;
+	const evalConsent = evalConsentGranted(ctx.cwd);
 
 	let summaries;
 	try {
@@ -153,22 +192,14 @@ export async function rankCandidates(
 			details: { error: "citation_check_failed" },
 		};
 	}
-	const preliminary = input.candidates.map((candidate, index) =>
-		evaluateCandidate(
-			candidate,
-			summaries[index] ?? { quoteCount: 0, rangeCount: 0, failedCount: 0, checks: [] },
-			undefined,
-		),
-	);
 
 	let outcome = degraded(
 		interactive
-			? "independent judge is unavailable"
-			: "interactive consent is unavailable in this host mode",
+			? "TypeSafe Jev is not available; reduced ranking uses checked evidence and the main model only."
+			: "interactive consent is unavailable in this host mode; nothing was sent to TypeSafe",
 	);
-	if (input.candidates.length === 0) {
-		outcome = degraded("no candidates to judge");
-	} else if (interactive) {
+
+	if (input.candidates.length > 0 && (interactive || evalConsent)) {
 		let probe: JudgeProbe;
 		try {
 			probe = await (options.probeJudge ?? defaultProbeJudge)(ctx, options.version);
@@ -176,62 +207,99 @@ export async function rankCandidates(
 			probe = { available: false, reason: "judge capability check failed" };
 		}
 		if (!probe.available) {
-			outcome = degraded(probe.reason ?? "independent judge is unavailable");
+			outcome = degraded(
+				`${probe.reason ?? "TypeSafe Jev is unavailable"}; reduced ranking uses checked evidence and the main model only`,
+			);
 		} else {
-			const state = buildJudgeState(input, preliminary);
-			const questions = buildJudgeQuestions(input);
-			const bytes = Buffer.byteLength(JSON.stringify(state), "utf8");
-			if (bytes > MAX_JUDGE_STATE_BYTES) {
+			const sampleStateBytes = Buffer.byteLength(
+				JSON.stringify({
+					projectGoals: input.projectGoals,
+					focus: input.focus,
+					assumptions: input.assumptions,
+					observations: input.candidates.slice(0, 8).map(candidate => ({
+						id: candidate.id,
+						title: candidate.title,
+						lens: candidate.lens,
+						claim: candidate.observed,
+						whyItMatters: candidate.whyItMatters,
+						evidence: candidate.evidence,
+					})),
+				}),
+				"utf8",
+			);
+			if (sampleStateBytes > MAX_JEV_STATE_BYTES) {
 				return validationFailure([
-					`sanitised judge evidence is ${bytes} bytes; the limit is ${MAX_JUDGE_STATE_BYTES}. Shorten observed/whyItMatters/verifyOrDo text or use fewer/shorter evidence quotes.`,
+					`one sanitised Jev batch is ${sampleStateBytes} bytes; the limit is ${MAX_JEV_STATE_BYTES}. Shorten titles/claims/whyItMatters or use fewer/shorter evidence quotes.`,
 				]);
 			}
-			let approved = false;
+			const requests = Math.ceil(input.candidates.length / 8) + 1;
+			const totalBytes = Math.ceil((sampleStateBytes * input.candidates.length) / Math.min(8, input.candidates.length));
+			let approved = evalConsent;
 			let consentError = false;
-			try {
-				approved = await ctx.ui.confirm(
-					"OMP Genie — independent review consent",
-					consensusMessage(input, probe, bytes),
-				);
-			} catch {
-				consentError = true;
+			if (!evalConsent) {
+				try {
+					approved = await ctx.ui.confirm(
+						"OMP Genie — TypeSafe Jev triage consent",
+						consentMessage(input, probe, totalBytes, requests),
+					);
+				} catch {
+					consentError = true;
+				}
 			}
 			if (approved) {
-				outcome = await runJudge(probe, state, questions, input, signal);
+				try {
+					const triage = await runJevTriage(probe, input, signal);
+					outcome = outcomeFromTriage(triage, probe, evalConsent);
+				} catch (error) {
+					outcome = degraded(
+						`TypeSafe Jev triage failed (${sanitizeText(error instanceof Error ? error.message : String(error)).text}); reduced ranking used`,
+					);
+				}
 			} else {
-				outcome = degraded(consentError ? "consent dialog failed" : "consent declined");
+				outcome = degraded(
+					consentError
+						? "the consent dialog failed; nothing was sent to TypeSafe"
+						: "consent declined; nothing was sent to TypeSafe",
+				);
 			}
 		}
 	}
 
 	if (
 		outcome.status === "judged" &&
-		(outcome.byCandidate?.length ?? 0) !== input.candidates.length
-	) {
-		outcome = degraded("judge returned incomplete answers");
-	}
-	if (
-		outcome.status === "judged" &&
 		ctx.model !== undefined &&
 		outcome.provider === ctx.model.provider &&
 		outcome.model === ctx.model.id
 	) {
-		outcome = degraded("judge answered with the active model; it is not independent");
+		outcome = degraded("the judge answered with the active model; it is not independent");
 	}
 
 	const evaluations = sortEvaluations(
 		input.candidates.map((candidate, index) => {
-			const judge = outcome.status === "judged" ? outcome.byCandidate?.[index] : undefined;
+			const jev = outcome.status === "judged" ? outcome.byObservation?.get(candidate.id) : undefined;
 			return evaluateCandidate(
 				candidate,
 				summaries[index] ?? { quoteCount: 0, rangeCount: 0, failedCount: 0, checks: [] },
-				judge,
+				jev,
 			);
 		}),
 	);
+	if (outcome.status === "judged") {
+		const clusterOf = new Map<string, string>();
+		for (const cluster of outcome.duplicateClusters ?? []) {
+			const first = cluster[0];
+			if (first === undefined) continue;
+			for (const id of cluster.slice(1)) clusterOf.set(id, first);
+		}
+		for (const evaluation of evaluations) {
+			const duplicateOf = clusterOf.get(evaluation.candidate.id);
+			if (duplicateOf !== undefined) evaluation.duplicateOf = duplicateOf;
+		}
+	}
+	const ranked = outcome.status === "judged" ? dropDuplicateEvaluations(evaluations) : evaluations;
 	const report = formatReport(
 		input,
-		evaluations,
+		ranked,
 		outcome,
 		interactive,
 		options.version,
@@ -240,7 +308,7 @@ export async function rankCandidates(
 	return {
 		ok: true,
 		report,
-		stored: storedReport(input, evaluations),
-		details: detailsFor(input, evaluations, outcome, interactive),
+		stored: storedReport(input, ranked),
+		details: detailsFor(input, ranked, outcome, interactive),
 	};
 }

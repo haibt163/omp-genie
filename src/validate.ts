@@ -19,7 +19,7 @@ export const LIMITS = {
 	projectGoals: 1200,
 	assumptions: 800,
 	lensNote: 400,
-	candidates: 5,
+	candidates: 25,
 	title: 160,
 	observed: 800,
 	whyItMatters: 800,
@@ -359,7 +359,7 @@ export function parseGenieInput(raw: unknown): ValidationResult {
 	const candidatesRaw = raw.candidates;
 	const candidates: CandidateInput[] = [];
 	if (!Array.isArray(candidatesRaw)) {
-		reader.fail("candidates", "must be an array (0 to 5 items)");
+		reader.fail("candidates", `must be an array (0 to ${LIMITS.candidates} items)`);
 	} else if (candidatesRaw.length > LIMITS.candidates) {
 		reader.fail("candidates", `must contain at most ${LIMITS.candidates} items`);
 	} else {
