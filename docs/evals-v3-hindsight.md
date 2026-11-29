@@ -55,9 +55,36 @@ GENIE_V3_EVAL=1 GENIE_V3_GROUND_TRUTH=evals/v3/hindsight-ground-truth.json \
 
 The first attempt included `node-fetch`. Its A+ run produced no report after 181 s and $0.043188
 under a 180 s / $0.10 cap, and the process tree had to be killed on Windows. `node-fetch` is
-**excluded** from the scored set and reported as an attempted failure. The scored set is the five
-remaining repositories: `body-parser`, `koa`, `query-string`, `six`, `sqlx`.
+**excluded** from the scored set and reported as an attempted failure.
+
+The next attempt ran `body-parser` with A+, B, and C' at the same caps. A+ completed: 3
+recommendations, file-level 2/3 changed source files, first-hunk level 0/3, 141 s, $0.034296. The B
+run (`/genie` without Jev) exceeded the 180 s / $0.10 cap and the harness's Windows process-tree kill
+did not free the child; the run was stopped. The remaining full three-arm set was **not** run because
+the B arm repeatedly exceeded the bounded caps on real repositories and left an OMP process tree that
+the harness could not reliably reap on this Windows host. Running it unbounded risked uncontrolled
+spend and hung processes.
+
+A final bounded attempt runs A+ and C' only on the three single-file repositories
+(`query-string`, `six`, `sqlx`). Those rows, if they complete, are reported below. **B is not
+available for the hindsight set**, so no A+/B/C' comparison is possible and no generalisation claim
+is made.
 
 The table reports file-level recall (any recommendation citing a changed primary source file),
 line-level recall (overlap with the first changed hunk), and abstention. A negative result is
 reported as negative.
+
+| Repository | Arm | Result |
+| --- | --- | --- |
+| `body-parser` | A+ | 3 recommendations; file-level 2/3, first-hunk 0/3; $0.034296; 141 s |
+| `body-parser` | B | **no report**; exceeded the 180 s / $0.10 cap; child tree not reaped |
+| `body-parser` | C' | not run |
+| `query-string` | A+ | **no report**; exit 1 after 20 s; $0.002134 |
+| `node-fetch` | A+ | **no report**; 181 s; $0.043188 |
+| `koa`, `six`, `sqlx` | A+/B/C' | not run |
+
+**Verdict: INCOMPLETE / UNVERIFIED.** The only scored row is `body-parser` A+ at file-level 2/3.
+There is no B or C' hindsight row, so no comparison and no generalisation claim. The blocker is
+concrete: on this Windows host, OMP exited 1 with a partial answer on `query-string` and `node-fetch`,
+and the `/genie` B run on `body-parser` exceeded the bounded caps and left a process tree that the
+harness could not reliably kill. The main v3 held-out result does not depend on this set.

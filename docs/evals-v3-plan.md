@@ -196,3 +196,9 @@ The pre-registered exploratory arm A+ (plain prompt plus a citation requirement)
 exact recall at **$0.003809/run**, beating C' (64.4%, $0.015930) and B (51.1%, $0.018282). The
 structured pipeline's measured discovery advantage does not survive a citation-instructed plain
 prompt. The full tables, clean-control fixture defect, and limits are in `docs/evals.md`.
+
+The Part 4 hindsight set was attempted and is **INCOMPLETE / UNVERIFIED**: `node-fetch` and
+`query-string` A+ produced no report, and the `body-parser` B run exceeded the bounded caps and left
+an OMP process tree the harness could not reliably kill on Windows. Only `body-parser` A+ is scored
+(file-level 2/3). There is no B or C' hindsight row, so no generalisation claim is made. Details:
+`docs/evals-v3-hindsight.md`.

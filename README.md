@@ -303,7 +303,12 @@ Opt-in live checks (model-backed; not CI):
 GENIE_SAFETY_EVAL=1 npm run safety:live   # marker fixture, no execution
 GENIE_LIVE_EVAL=1 npm run eval:live       # older 9-fixture Genie vs plain-prompt baseline
 GENIE_V2_EVAL=1 GENIE_V2_SPLIT=dev GENIE_V2_REPS=1 node --experimental-strip-types scripts/eval-v2.ts
+GENIE_V3_EVAL=1 GENIE_V3_SPLIT=heldout GENIE_V3_REPS=3 node --experimental-strip-types scripts/eval-v3.ts
 ```
+
+The v3 harness creates the eval-only consent marker under `.cache/genie-consent`, which the evidence
+reader denies. The hindsight run and public pins are documented in
+[`docs/evals-v3-hindsight.md`](docs/evals-v3-hindsight.md).
 
 PowerShell: set `$env:GENIE_SAFETY_EVAL = "1"` or `$env:GENIE_LIVE_EVAL = "1"` first. Live runs use
 `omp --auto-approve` on disposable temp copies, keep output outside the fixture, and are not part of
@@ -316,6 +321,10 @@ CI. The safety check proves the extension's tool restriction, not that a model i
 - [docs/verification.md](docs/verification.md) — historical Phase 0 plus hardening update
 - [docs/evals.md](docs/evals.md) — fixture suite and actual results
 - [docs/evals-v2-plan.md](docs/evals-v2-plan.md) — pre-registered v2 criteria and fixtures
+- [docs/evals-v2-audit.md](docs/evals-v2-audit.md) — clean-control and decoy audit
+- [docs/evals-v3-plan.md](docs/evals-v3-plan.md) — pre-registered v3 criteria
+- [docs/evals-v3-tuning.md](docs/evals-v3-tuning.md) — dev-only gate selection
+- [docs/evals-v3-hindsight.md](docs/evals-v3-hindsight.md) — public-repo hindsight set
 - [CONTRIBUTING.md](CONTRIBUTING.md) — contribution rules
 
 ## Licence

@@ -387,9 +387,12 @@ precision estimate. The sample key was opened only after classification.
 | Held-out, valid combined rows | $0.456249 |
 | Held-out, invalid first clean-control rows | $0.152220 |
 | **Held-out total spent** | **$0.608469** |
-| Hindsight set | reported in `docs/evals-v3-hindsight.md` |
+| Hindsight set, recorded rows | $0.100487 |
+| Killed `body-parser` B run | up to ~$0.10, no usage row returned |
+| **Total recorded v3 spend** | **$0.878640** |
 
-All under the **$15** aggregate cap. Reported spend is actual usage, not the cap.
+All under the **$15** aggregate cap. Reported spend is actual usage, not the cap. The hindsight set is
+incomplete; see `docs/evals-v3-hindsight.md`.
 
 ## Limits
 
