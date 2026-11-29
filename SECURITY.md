@@ -85,9 +85,10 @@ reduced ranking and send nothing. In the TUI, the dialog shows:
 It never shows credentials or URL secrets. Declining sends nothing. Invoking `/genie` is not consent
 to send evidence to an additional provider.
 
-**Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a `.genie-eval-fixture` marker in a cwd under the
-OS temp directory. Both are required, so a normal project cannot trigger it. The report labels the
-run as harness consent. This exists only for the evaluation harness.
+**Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a marker at `.cache/genie-consent` in a cwd under
+the OS temp directory. Both are required, so a normal project cannot trigger it. The marker lives under
+`.cache`, which the evidence reader already denies, so the main model cannot read it as project
+evidence. The report labels the run as harness consent. This exists only for the evaluation harness.
 
 If the OMP version is not the tested 19.2.1, the dialog and report say **UNTESTED OMP VERSION**.
 Capability checks must still pass; any failure means reduced mode.

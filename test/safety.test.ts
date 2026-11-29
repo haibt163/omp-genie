@@ -11,6 +11,7 @@ import {
 	isHostSpecialTool,
 	parseGenieArgs,
 	resultMentionsDeniedPath,
+	stripDeniedReadEntries,
 	unexpectedActiveTools,
 } from "../src/safety.ts";
 
@@ -258,6 +259,8 @@ test("withholds grep and glob results that mention a denied path", async () => {
 	assert.equal(resultMentionsDeniedPath("grep", ["src/a.ts:10: process.env"]), false);
 	assert.equal(resultMentionsDeniedPath("grep", [".env:1: SECRET=x"]), true);
 	assert.equal(resultMentionsDeniedPath("glob", ["src/index.ts", "certs/server.key"]), true);
+	assert.deepEqual(stripDeniedReadEntries([".\n  - .cache/  0B\n  - README.md"]), [".\n  - README.md"]);
+	assert.equal(stripDeniedReadEntries([".\n  - README.md"]), undefined);
 
 	const { pi, state } = fakePi(["read", "bash"]);
 	genieExtension(pi);

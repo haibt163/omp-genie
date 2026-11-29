@@ -77,7 +77,10 @@ A+ isolates citation format from finding ability. A is retained as the published
   met the bar and returns zero recommendations. If one or two clear, it returns one or two. It never
   pads to three.
 - **Unchanged.** Consent, the eval-only consent gate, reduced mode, duplicate clustering, the 25
-  observation cap, the cost report, and the static-only tool boundary.
+  observation cap, the cost report, and the static-only tool boundary. The eval marker moved from
+  `.genie-eval-fixture` at the project root to `.cache/genie-consent`; `.cache` is a denied evidence
+  directory, so the main model cannot read the marker as project content. The gate still requires
+  `GENIE_EVAL_CONSENT=1` and a cwd under the OS temp directory.
 
 ## Metrics
 

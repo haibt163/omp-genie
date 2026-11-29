@@ -166,6 +166,28 @@ export function deniedToolInputReason(
 }
 
 /**
+ * Remove denied directory entries from a `read` listing without withholding
+ * the whole listing. The eval marker lives under `.cache`, which is denied;
+ * the main model should not see it as project content.
+ */
+export function stripDeniedReadEntries(content: readonly string[]): string[] | undefined {
+	let changed = false;
+	const output = content.map(text => {
+		const kept: string[] = [];
+		for (const line of text.split(/\r?\n/u)) {
+			const entry = /^\s*-\s+(\S+)/u.exec(line);
+			if (entry?.[1] !== undefined && isDeniedRelativePath(stripSelector(entry[1]))) {
+				changed = true;
+				continue;
+			}
+			kept.push(line);
+		}
+		return kept.join("\n");
+	});
+	return changed ? output : undefined;
+}
+
+/**
  * Grep and glob can search a directory without naming every file. If their
  * result still mentions a denied path, withhold the whole result rather than
  * risk handing credential content to the main model.

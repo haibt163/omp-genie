@@ -320,7 +320,10 @@ async function runArm(
 	const started = Date.now();
 	try {
 		await fs.cp(path.join(root, "evals", "v2", "fixtures", fixture.name), cwd, { recursive: true });
-		if (arm.jev) await fs.writeFile(path.join(cwd, ".genie-eval-fixture"), "");
+		if (arm.jev) {
+			await fs.mkdir(path.join(cwd, ".cache"), { recursive: true });
+			await fs.writeFile(path.join(cwd, ".cache", "genie-consent"), "");
+		}
 		const env: NodeJS.ProcessEnv = { ...process.env };
 		if (arm.jev) env.GENIE_EVAL_CONSENT = "1";
 		else delete env.GENIE_EVAL_CONSENT;

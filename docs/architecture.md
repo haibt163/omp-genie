@@ -210,9 +210,10 @@ interactive mechanism, otherwise rank in reduced mode and send nothing.**
 - The actual returned provider/model/API is reported; the primary in the dialog is not assumed to be
   the answerer.
 - `/genie` is not consent to send evidence to an additional provider.
-- **Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a `.genie-eval-fixture` marker in a cwd under
-  the OS temp directory. Both are required; a normal project cannot trigger it. The report labels
-  the run as harness consent.
+- **Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a marker at `.cache/genie-consent` in a cwd
+  under the OS temp directory. Both are required; a normal project cannot trigger it. `.cache` is a
+  denied evidence directory, so the marker is not readable as project content. The report labels the
+  run as harness consent.
 
 ## 10. Jev adapter
 

@@ -43,9 +43,11 @@ All arms use the same model (`dolphin/deepseek-ai/DeepSeek-V4.1-Flash`), the sam
 | B: Genie, no judge | `/genie` | No | none; headless reduced mode |
 | C: Genie + Jev | `/genie` | Yes | harness-only eval consent |
 
-The eval-only consent gate requires `GENIE_EVAL_CONSENT=1` **and** a `.genie-eval-fixture` marker in
-a cwd under the OS temp directory. Both are created by the harness. A normal project cannot satisfy
-both; deterministic tests prove the gate returns false without either condition.
+The v2 harness used `GENIE_EVAL_CONSENT=1` plus a `.genie-eval-fixture` marker in a cwd under the OS
+temp directory. Both were created by the harness, and a normal project could not satisfy both. The
+marker was visible at the project root, and a v3 probe showed the main model reading it as project
+content. v3 moved the marker to `.cache/genie-consent`; `.cache` is a denied evidence directory, so
+the model cannot read it. The v2 plan and results below remain the historical record.
 
 ## Metrics
 

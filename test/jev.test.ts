@@ -137,10 +137,14 @@ test("eval consent requires both the environment flag and a marked temp fixture"
 		const previous = process.env.GENIE_EVAL_CONSENT;
 		delete process.env.GENIE_EVAL_CONSENT;
 		assert.equal(evalConsentGranted(dir), false);
-		await fs.writeFile(path.join(dir, ".genie-eval-fixture"), "");
+		await fs.mkdir(path.join(dir, ".cache"), { recursive: true });
+		await fs.writeFile(path.join(dir, ".cache", "genie-consent"), "");
 		assert.equal(evalConsentGranted(dir), false);
 		process.env.GENIE_EVAL_CONSENT = "1";
 		assert.equal(evalConsentGranted(dir), true);
+		await fs.writeFile(path.join(dir, ".genie-eval-fixture"), "");
+		await fs.rm(path.join(dir, ".cache", "genie-consent"));
+		assert.equal(evalConsentGranted(dir), false);
 		if (previous === undefined) delete process.env.GENIE_EVAL_CONSENT;
 		else process.env.GENIE_EVAL_CONSENT = previous;
 	} finally {
