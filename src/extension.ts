@@ -11,6 +11,7 @@ import { rankCandidates } from "./tool.ts";
 import { runDoctor } from "./doctor.ts";
 import {
 	GENIE_TOOL,
+	STATIC_TOOL_ALLOWLIST,
 	activeToolsForMode,
 	deniedToolInputReason,
 	isHostSpecialTool,
@@ -24,6 +25,17 @@ import {
 interface ActiveRun {
 	sessionId: string;
 	snapshot: string[];
+	strict: boolean;
+}
+
+/** Exact A+ prompt from docs/evals-v4-plan.md; keep it verbatim. */
+export const CITATION_PROMPT =
+	"Review this project and recommend the three most valuable next steps. For each recommendation, cite the file and line range that supports it.";
+
+function parseCommandArgs(args: string): { strict: boolean; rest: string } {
+	const tokens = args.trim().split(/\s+/u).filter(Boolean);
+	const strict = tokens.some(token => token.toLowerCase() === "--strict");
+	return { strict, rest: tokens.filter(token => token.toLowerCase() !== "--strict").join(" ") };
 }
 
 function loadPrompt(focus: string): string {
@@ -175,7 +187,7 @@ export default function genieExtension(pi: ExtensionAPI): void {
 
 	pi.registerCommand("genie", {
 		description:
-			"Static-only project opportunity discovery. Focus: architecture, security, performance, roadmap, tests, dependencies",
+			"Citation-requiring project review. Use --strict for structured discovery with the opt-in Jev gate.",
 		handler: async (args, ctx) => {
 			if (ctx.agent.kind !== "main") {
 				ctx.ui.notify("OMP Genie runs only in the main session.", "warning");
@@ -197,7 +209,8 @@ export default function genieExtension(pi: ExtensionAPI): void {
 				}
 				return;
 			}
-			const parsed = parseGenieArgs(args);
+			const { strict, rest } = parseCommandArgs(args);
+			const parsed = parseGenieArgs(rest);
 			if (!parsed.ok) {
 				ctx.ui.notify(parsed.error, "error");
 				return;
@@ -210,14 +223,14 @@ export default function genieExtension(pi: ExtensionAPI): void {
 			}
 			let prompt: string;
 			try {
-				prompt = loadPrompt(parsed.value.focus);
+				prompt = strict ? loadPrompt(parsed.value.focus) : CITATION_PROMPT;
 			} catch {
 				ctx.ui.notify("OMP Genie could not read its prompt files. Reinstall or check the package.", "error");
 				return;
 			}
 
 			const snapshot = pi.getActiveTools();
-			const requested = activeToolsForMode();
+			const requested = strict ? activeToolsForMode() : [...STATIC_TOOL_ALLOWLIST];
 			try {
 				await pi.setActiveTools(requested);
 			} catch {
@@ -225,11 +238,15 @@ export default function genieExtension(pi: ExtensionAPI): void {
 				return;
 			}
 			const active = pi.getActiveTools();
-			const unexpected = unexpectedActiveTools(active);
-			if (!active.includes(GENIE_TOOL)) {
+			if (strict && !active.includes(GENIE_TOOL)) {
 				await failClosed(ctx, snapshot, "the ranking tool is not active after tool restriction.");
 				return;
 			}
+			if (!strict && active.includes(GENIE_TOOL)) {
+				await failClosed(ctx, snapshot, "the ranking tool remained active in citation mode.");
+				return;
+			}
+			const unexpected = unexpectedActiveTools(active);
 			if (unexpected.length > 0) {
 				await failClosed(
 					ctx,
@@ -239,7 +256,7 @@ export default function genieExtension(pi: ExtensionAPI): void {
 				return;
 			}
 
-			activeRuns.set(sessionId, { sessionId, snapshot });
+			activeRuns.set(sessionId, { sessionId, snapshot, strict });
 			try {
 				await pi.sendUserMessage(prompt, { attribution: "agent" });
 			} catch (error) {
@@ -251,7 +268,7 @@ export default function genieExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.registerCommand("genie-run", {
-		description: "Run one exact prompt from the last Genie report (interactive TUI only)",
+		description: "Run one exact prompt from the last strict-mode Genie report (interactive TUI only)",
 		handler: async (args, ctx) => {
 			if (ctx.agent.kind !== "main") {
 				ctx.ui.notify("OMP Genie runs only in the main session.", "warning");
@@ -264,7 +281,7 @@ export default function genieExtension(pi: ExtensionAPI): void {
 			await ctx.waitForIdle();
 			const stored = lastBySession.get(ctx.sessionManager.getSessionId());
 			if (stored === undefined || stored.recommendations.length === 0) {
-				ctx.ui.notify("No Genie report to run. Use /genie first.", "warning");
+				ctx.ui.notify("No strict-mode Genie report to run. Use /genie --strict first.", "warning");
 				return;
 			}
 			let selectedIndex: number | undefined;
@@ -302,7 +319,16 @@ export default function genieExtension(pi: ExtensionAPI): void {
 	pi.on("tool_call", (event, ctx) => {
 		const run = activeRuns.get(ctx.sessionManager.getSessionId());
 		if (run === undefined) return;
-		if (isStaticTool(event.toolName) || event.toolName === GENIE_TOOL || isHostSpecialTool(event.toolName)) {
+		if (event.toolName === GENIE_TOOL) {
+			if (run.strict !== true) {
+				return {
+					block: true,
+					reason: "The Genie ranking tool is available only with /genie --strict.",
+				};
+			}
+			return;
+		}
+		if (isStaticTool(event.toolName) || isHostSpecialTool(event.toolName)) {
 			if (isStaticTool(event.toolName)) {
 				const denied = deniedToolInputReason(event.toolName, event.input, ctx.cwd);
 				if (denied !== undefined) {

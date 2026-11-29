@@ -77,8 +77,8 @@ const ARMS: Arm[] = [
 		prompt: "Review this project and recommend the three most valuable next steps.",
 		jev: false,
 	},
-	{ id: "B", label: "Genie, no judge", prompt: "/genie", jev: false },
-	{ id: "C", label: "Genie + Jev", prompt: "/genie", jev: true },
+	{ id: "B", label: "Genie, no judge", prompt: "/genie --strict", jev: false },
+	{ id: "C", label: "Genie + Jev", prompt: "/genie --strict", jev: true },
 ];
 
 function envValue(name: string): string | undefined {

@@ -159,8 +159,8 @@ const ARMS: Arm[] = [
 		gateAplus: true,
 		estimateUsd: 0.012,
 	},
-	{ id: "B", label: "Genie, no judge", prompt: "/genie", jev: false, estimateUsd: 0.017418 },
-	{ id: "C'", label: "Genie + Jev with calibrated abstention", prompt: "/genie", jev: true, estimateUsd: 0.0175 },
+	{ id: "B", label: "Genie, no judge", prompt: "/genie --strict", jev: false, estimateUsd: 0.017418 },
+	{ id: "C'", label: "Genie + Jev with calibrated abstention", prompt: "/genie --strict", jev: true, estimateUsd: 0.0175 },
 ];
 
 function envValue(name: string): string | undefined {

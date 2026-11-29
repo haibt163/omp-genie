@@ -8,20 +8,22 @@ evidence.
 
 ## Execution model
 
-Default `/genie` is **static-only at the OMP tool level**, not by prompt wording:
+Both modes are **static-only at the OMP tool level**, not by prompt wording:
 
-- Before the turn starts, Genie snapshots the user's active tools and replaces them with an explicit
-  allowlist: `read`, `grep`, `glob`, and `genie_rank`.
+- Default `/genie` activates only `read`, `grep`, and `glob`. `/genie --strict` adds `genie_rank`.
+- Before the turn starts, Genie snapshots the user's active tools and replaces them with that explicit
+  allowlist.
 - `bash`, `eval` (Python/JS), `debug`, `task`/subagents, `lsp`, `find`, `web_search`, `write`, `edit`,
   `ast_edit`, `github`, checkpoint/rewind, MCP tools, and every extension tool are excluded.
 - OMP 19.2.1 may add host-managed command tools such as `report_issue`; they do not run project code.
-- After setting the allowlist, Genie reads the active set back. If any unexpected tool remains, it
-  restores the snapshot and refuses to start. It fails closed rather than claiming protection it does
-  not have.
+- After setting the allowlist, Genie reads the active set back. If any unexpected tool remains, or if
+  `genie_rank` remains active in default citation mode, it restores the snapshot and refuses to start.
+  It fails closed rather than claiming protection it does not have.
 - The original set is restored after terminal completion, send failure, session clear, session
   switch/branch/tree (the transition is cancelled if restoration fails), and shutdown. A tool the
   user had already enabled is never removed by the restore.
-- A `tool_call` guard blocks any non-allowlisted tool that is somehow invoked during the run.
+- A `tool_call` guard blocks any non-allowlisted tool that is somehow invoked during the run, and
+  blocks `genie_rank` outside strict mode.
 
 The default mode has no git or `gh` evidence. Those would require executing an external program;
 Genie does not keep a fixed-argument runner in the static allowlist. The model can still read files
@@ -40,8 +42,9 @@ guardrail, not comprehensive secret detection.
   citation checks.
 - The OMP session's model registry and settings, only to resolve the configured Jev route and report
   whether a credential is present (never its value).
-- TypeSafe Jev, only inside a user-invoked `/genie` turn and only after an affirmative interactive
-  TUI confirmation (or the marked eval-only gate below).
+- TypeSafe Jev, only inside a user-invoked `/genie --strict` turn and only after an affirmative
+  interactive TUI confirmation (or the marked eval-only gate below). Default `/genie` makes no Jev
+  request.
 
 Genie does not add an MCP server, auth system, provider registry, telemetry, background job, or
 network listener.
@@ -74,8 +77,8 @@ requests; its data-handling terms are outside this project.
 
 ## Consent
 
-Jev triage is skipped entirely in headless, RPC, ACP, and no-UI sessions; those runs use a labelled
-reduced ranking and send nothing. In the TUI, the dialog shows:
+Jev triage is skipped entirely in headless, RPC, ACP, and no-UI strict-mode sessions; those runs use
+a labelled reduced ranking and send nothing. In the TUI, the strict-mode dialog shows:
 
 - the primary provider/model/API and the sanitised endpoint host;
 - the configured fallback candidates OMP could try, or, when they cannot be enumerated, the exact
@@ -84,8 +87,8 @@ reduced ranking and send nothing. In the TUI, the dialog shows:
 - the observation count, request count, evidence categories, and approximate sanitised byte count;
 - that another provider may answer and that the actual returned backend is reported afterwards.
 
-It never shows credentials or URL secrets. Declining sends nothing. Invoking `/genie` is not consent
-to send evidence to an additional provider.
+It never shows credentials or URL secrets. Declining sends nothing. Invoking `/genie --strict` is not
+consent to send evidence to an additional provider.
 
 **Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a marker at `.cache/genie-consent` in a cwd under
 the OS temp directory. Both are required, so a normal project cannot trigger it. The marker lives under
@@ -110,8 +113,8 @@ bidi controls before display. Secret redaction is applied again to displayed tex
 
 ## No automatic execution
 
-Default Genie never runs a recommendation, project script, test, build, package manager, edit, commit,
-push, PR, or background job. `/genie-run` is an explicit TUI command and only sends the selected exact
+Genie never runs a recommendation, project script, test, build, package manager, edit, commit, push,
+PR, or background job. `/genie-run` is an explicit TUI command and only sends the selected exact
 prompt through `pi.sendUserMessage` under the user's normal tools and approval policy. It is not
 Genie executing the recommendation.
 

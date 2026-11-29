@@ -12,22 +12,31 @@ Genie is a user-invoked OMP extension that answers one question:
 > and what exact prompt should I run to investigate or address it?
 
 It is not a code reviewer, task runner, autonomous agent, Jev wrapper, MCP server, or replacement for
-OMP's tools. Default `/genie` is static-only. It does not run project scripts, tests, builds, package
-managers, git, or `gh`. It does not edit, commit, push, or open PRs.
+OMP's tools. Both modes are static-only. Default `/genie` sends a citation-requiring prompt to the
+main model; `/genie --strict` runs the structured discovery pipeline with the opt-in Jev gate. Neither
+runs project scripts, tests, builds, package managers, git, or `gh`, and neither edits, commits,
+pushes, or opens PRs.
 
 ## 2. Flow
 
 ```mermaid
 flowchart TD
-    U["User: /genie [focus]"] --> S["Snapshot active tools"]
-    S --> R["Set explicit static allowlist + genie_rank"]
-    R --> V{"Active set exactly allowed?"}
+    U["User: /genie [--strict] [focus]"] --> S["Snapshot active tools"]
+    S --> M{"--strict?"}
+    M -- no --> R["Set read/grep/glob"]
+    R --> V{"Active set exactly allowed and no genie_rank?"}
     V -- no --> F["Restore snapshot; refuse to start"]
-    V -- yes --> T["Normal OMP turn with read/grep/glob/genie_rank"]
-    T --> G["Main model reads files and sweeps nine lenses"]
-    G --> A{"Material ambiguity?"}
-    A -- yes --> Q["Ask one focused question; stop"]
-    A -- no --> K["Up to 25 raw observations -> genie_rank"]
+    V -- yes --> T["Normal OMP turn: citation prompt"]
+    T --> A["Main model returns 3 recommendations with file:line"]
+    A --> Z["Restore original active tools"]
+    M -- yes --> R2["Set read/grep/glob/genie_rank"]
+    R2 --> V2{"Active set exactly allowed?"}
+    V2 -- no --> F
+    V2 -- yes --> T2["Normal OMP turn: structured discovery prompt"]
+    T2 --> G["Main model reads files and sweeps nine lenses"]
+    G --> Q{"Material ambiguity?"}
+    Q -- yes --> ASK["Ask one focused question; stop"]
+    Q -- no --> K["Up to 25 raw observations -> genie_rank"]
     K --> C["Validate shape, limits, citations"]
     C --> H["Verified citation windows + local sanitisation + 32 KiB per Jev batch"]
     H --> J{"TUI/eval consent + Jev capability + credentials?"}
@@ -36,7 +45,7 @@ flowchart TD
     X --> O["Rank in code; dedupe clusters; gate; up to 3"]
     D --> O
     O --> P["Custom genie-report row + exact prompts"]
-    P --> Z["Restore original active tools"]
+    P --> Z
 ```
 
 ## 3. Host APIs
@@ -104,22 +113,24 @@ itself uses `approval: "read"` and has no filesystem write path.
 
 ## 5. Command behaviour
 
-### `/genie [focus]`
+### `/genie [--strict] [focus]`
 
 - Main session only. Unknown options/focus rejected; no turn starts.
+- `--strict` selects the structured pipeline. Without it, the default citation prompt is sent.
 - `await ctx.waitForIdle()`.
 - Reject a second concurrent Genie run in the same session.
 - Parse focus: empty/all or one of `architecture`, `security`, `performance`, `roadmap`, `tests`,
-  `dependencies`.
-- Load `prompts/genie.md` + `prompts/rubric.md`; inject focus.
-- Snapshot active tools, set the explicit allowlist plus `genie_rank`, read it back, and fail closed
-  if anything unexpected remains or `genie_rank` is missing.
+  `dependencies`. Focus only affects strict mode.
+- Default: set `read`, `grep`, `glob`; fail closed if `genie_rank` or any execution-capable tool
+  remains active; send `CITATION_PROMPT`.
+- Strict: load `prompts/genie.md` + `prompts/rubric.md`, inject focus; set `read`, `grep`, `glob`,
+  `genie_rank`; fail closed if anything unexpected remains or `genie_rank` is missing.
 - Send the prompt through `pi.sendUserMessage`. On failure, delete the run and restore.
 - On terminal end, restore and delete the run.
 
 ### `/genie-run [1-3]`
 
-- Main session, TUI only, requires a prior report in the same session.
+- Main session, TUI only, requires a prior strict-mode report in the same session.
 - With an index, use it. Without, show `ctx.ui.select` over the top-three titles.
 - Send the exact stored prompt through `pi.sendUserMessage`. This is the user explicitly running a
   prompt; it is not Genie executing a recommendation and it uses the user's current tools/approval
@@ -129,7 +140,7 @@ itself uses `approval: "read"` and has no filesystem write path.
 
 ## 6. Evidence gathering
 
-`prompts/genie.md` instructs the main model to:
+In strict mode, `prompts/genie.md` instructs the main model to:
 
 1. Read the project's self-description first: `README*`, docs/roadmap, package manifests, and release
    or test process files.
@@ -212,7 +223,7 @@ interactive mechanism, otherwise rank in reduced mode and send nothing.**
   probabilities.
 - The actual returned provider/model/API is reported; the primary in the dialog is not assumed to be
   the answerer.
-- `/genie` is not consent to send evidence to an additional provider.
+- `/genie --strict` is not consent to send evidence to an additional provider.
 - **Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a marker at `.cache/genie-consent` in a cwd
   under the OS temp directory. Both are required; a normal project cannot trigger it. `.cache` is a
   denied evidence directory, so the marker is not readable as project content. The report labels the

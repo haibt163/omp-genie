@@ -5,7 +5,7 @@
 .DESCRIPTION
   Copies the disposable `docs-drift` fixture to a temporary directory, starts the
   real interactive OMP TUI with this repository's extension, and asks the owner to
-  run `/genie` and decide the consent dialog themselves. After OMP exits, the
+  run `/genie --strict` and decide the consent dialog themselves. After OMP exits, the
   script reads the session record and reports the actual judge attribution,
   answer-id validation, and usage. It never calls the judge itself.
 
@@ -56,7 +56,7 @@ Write-Host "  Fixture:  $fixtureCopy"
 Write-Host "  Sessions: $session"
 Write-Host ""
 Write-Host "In the OMP TUI:" -ForegroundColor Yellow
-Write-Host "  1. Run: /genie"
+Write-Host "  1. Run: /genie --strict"
 Write-Host "  2. Read the consent dialog. Approve only if you accept the destinations and payload."
 Write-Host "  3. Wait for the report, then exit OMP (/quit or Ctrl+C)."
 Write-Host ""
@@ -98,7 +98,7 @@ foreach ($file in $sessionFiles) {
     }
     if ($report) { break }
 }
-if (-not $report) { Fail "No Genie report row found. Did /genie complete? Sessions: $session" }
+if (-not $report) { Fail "No Genie report row found. Did /genie --strict complete? Sessions: $session" }
 
 function Match-One([string]$Pattern, [string]$Label) {
     $match = [regex]::Match($report, $Pattern)
