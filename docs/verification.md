@@ -567,3 +567,23 @@ exercised on Windows only.
 
 The route decision, TypeSafe limits, and credential steps are in `docs/typesafe.md`. The evaluation
 v2 pre-registration is `docs/evals-v2-plan.md`.
+
+## Strict-mode interactive verification (2026-11-30)
+
+OMP 19.3.0, model `dolphin/deepseek-ai/DeepSeek-V4.1-Flash`, real TUI driven in a throwaway
+`metrics-agent` copy under an isolated temp `USERPROFILE`/home. `GENIE_EVAL_CONSENT` was not set.
+Consent was exercised through the product dialog, not the harness marker.
+
+| Check | Evidence | Result | Status |
+| --- | --- | --- | --- |
+| Strict decline | `/genie --strict`, dialog title `OMP Genie — TypeSafe Jev triage consent`; destination `typesafe/jev-1.14.0 (typesafe) at api.typesafe.ai`; `Observations: 8 ... (2 request(s))`; chose `No` | Report: `TypeSafe Jev: reduced mode — consent declined; nothing was sent to TypeSafe.` Raw session log has no `api.typesafe.ai`; no Jev usage row; main cost `$0.014190` | VERIFIED |
+| Strict accept | Fresh copy, same dialog; `Observations: 13 ... (3 request(s))`; chose `Yes` | Report: `TypeSafe Jev triage used: typesafe / typesafe / jev-1.14.0; 3 batched request(s).`; `Calibrated abstention: 7 observation(s) below the Jev bar were not shown; 5 cleared it.`; 3 recommendations; Jev `$0.000955`; main cost `$0.015965` | VERIFIED |
+| Consent ordering | `src/tool.ts:274` shows `ctx.ui.confirm`; `src/tool.ts:284` calls `runJevTriage` only inside the approved branch | No Jev triage before an affirmative answer | VERIFIED (source + observed report) |
+| Default `/genie` | Fresh fixture copy, no consent dialog | Tools: `read`, `glob`, `grep`; no `genie_rank`; raw log has no `TypeSafe`, `consent`, or `api.typesafe.ai`; 3 recommendations; main cost `$0.006616` | VERIFIED |
+| `/genie-run` after strict | `/genie-run 1` in the accepted session | Sent the exact stored recommendation prompt (`Wire the entry point to the consumer ...` matched the report's fenced next prompt); normal OMP turn started; aborted after ~30 s to respect the spend cap | VERIFIED send / NOT RUN completion |
+| `/genie-run` after default | `/genie-run` in a fresh default session | `Warning: No strict-mode Genie report to run. Use /genie --strict first.` Matches the README requirement for a prior strict report | VERIFIED |
+| OMP config/state | SHA-256 manifest of `~/.omp` and the OMP install before/after | `config.yml`, `models.yml`, `agent.db`, `models.db`, `settings.json.bak` hashes unchanged. Only the parent session's own files changed; the child ran under the isolated home | VERIFIED |
+| Temp project writes | `git status --short` in all three git-initialized copies | Clean | VERIFIED |
+| Spend | Recorded session usage | Decline `$0.014190` + accept main `$0.015965` + Jev `$0.000955` + default `$0.006616` = **`$0.037727`**; accept session status rounded to `$0.02` after the aborted `/genie-run`. Under the `$0.10` cap | VERIFIED |
+
+No defect found in this pass. No code change was needed.
