@@ -1,3 +1,4 @@
+import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isDeniedRelativePath } from "./evidence.ts";
 import { FOCUS_AREAS, type Focus } from "./types.ts";
@@ -161,6 +162,60 @@ export function deniedToolInputReason(
 		if (segments.some(segment => isDeniedRelativePath(segment))) {
 			return "the requested glob targets credentials, secrets, or an excluded build path";
 		}
+	}
+	return undefined;
+}
+
+/**
+ * Resolve explicit local paths before the tool runs. The lexical check above
+ * catches denied names and `..` escapes; this catches symlink/junction aliases
+ * that point into a denied directory or outside the project. Best-effort: a
+ * link swapped after this check is outside the guarantee.
+ */
+export async function deniedToolInputReasonResolved(
+	toolName: string,
+	input: unknown,
+	cwd: string,
+): Promise<string | undefined> {
+	const lexical = deniedToolInputReason(toolName, input, cwd);
+	if (lexical !== undefined) return lexical;
+	if (PATH_ARG_TOOLS[toolName] !== true || typeof input !== "object" || input === null) return undefined;
+	const record = input as Record<string, unknown>;
+	const candidates: string[] = [];
+	if (typeof record.path === "string") candidates.push(...pathArgumentParts(record.path));
+	if (toolName === "glob" && typeof record.pattern === "string") {
+		for (const raw of record.pattern.split(";")) {
+			const part = raw.trim();
+			if (part === "") continue;
+			const wildcard = part.search(/[*?[{]/u);
+			const prefix = wildcard === -1 ? part : part.slice(0, wildcard);
+			if (prefix !== "") candidates.push(prefix);
+		}
+	}
+	if (candidates.length === 0) return undefined;
+
+	let realCwd: string;
+	try {
+		realCwd = await fs.realpath(cwd);
+	} catch {
+		return undefined;
+	}
+	for (const candidate of candidates) {
+		if (!isLocalPath(candidate)) continue;
+		const absolute = path.resolve(cwd, candidate);
+		const relative = path.relative(cwd, absolute);
+		const inside = relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+		if (!inside) return "the requested path is outside the project directory";
+		let real: string;
+		try {
+			real = await fs.realpath(absolute);
+		} catch {
+			continue;
+		}
+		const realRelative = path.relative(realCwd, real);
+		const realInside = realRelative === "" || (realRelative !== ".." && !realRelative.startsWith(`..${path.sep}`) && !path.isAbsolute(realRelative));
+		if (!realInside) return "the requested path resolves outside the project directory";
+		if (isDeniedRelativePath(realRelative)) return "the requested path resolves to a credential, secret, or excluded path";
 	}
 	return undefined;
 }

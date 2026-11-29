@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { z } from "@oh-my-pi/omptype/zod";
@@ -7,6 +10,7 @@ import {
 	GENIE_TOOL,
 	activeToolsForMode,
 	deniedToolInputReason,
+	deniedToolInputReasonResolved,
 	isExecutionCapableTool,
 	isHostSpecialTool,
 	parseGenieArgs,
@@ -70,14 +74,14 @@ function fakePi(initial: string[]): { pi: ExtensionAPI; state: FakeState } {
 	return { pi: pi as unknown as ExtensionAPI, state };
 }
 
-function fakeCtx(sessionId = "session-1") {
+function fakeCtx(sessionId = "session-1", cwd = process.cwd()) {
 	const notifications: Array<{ message: string; kind?: string }> = [];
 	return {
 		ctx: {
 			agent: { kind: "main" },
 			mode: "print",
 			hasUI: false,
-			cwd: process.cwd(),
+			cwd,
 			waitForIdle: async () => {},
 			sessionManager: { getSessionId: () => sessionId },
 			ui: {
@@ -100,9 +104,9 @@ async function runCommand(state: FakeState, args: string, sessionId = "session-1
 	return { ctx, notifications };
 }
 
-async function emit(state: FakeState, event: string, payload: unknown, sessionId = "session-1") {
+async function emit(state: FakeState, event: string, payload: unknown, sessionId = "session-1", cwd = process.cwd()) {
 	const handlers = state.handlers.get(event) ?? [];
-	const { ctx } = fakeCtx(sessionId);
+	const { ctx } = fakeCtx(sessionId, cwd);
 	const results: unknown[] = [];
 	for (const handler of handlers) results.push(await handler(payload, ctx));
 	return results;
@@ -270,9 +274,13 @@ test("blocks read and search on denied, secret, and outside paths", async () => 
 		["read", ".env.local:1-5"],
 		["read", "config/id_rsa"],
 		["read", "certs/server.pem"],
+		["read", ".git/config"],
+		["read", ".cache/secret.txt"],
 		["read", "../outside.txt"],
 		["grep", ".npmrc"],
+		["grep", ".git"],
 		["glob", ".ssh"],
+		["glob", ".git"],
 	] as const) {
 		const reason = deniedToolInputReason(tool, { path }, cwd);
 		assert.ok(reason !== undefined, `${tool} ${path} should be denied`);
@@ -281,14 +289,107 @@ test("blocks read and search on denied, secret, and outside paths", async () => 
 	assert.equal(deniedToolInputReason("read", { path: "src/a.ts;src/b.ts" }, cwd), undefined);
 	assert.equal(deniedToolInputReason("grep", { pattern: "env" }, cwd), undefined);
 	assert.ok(deniedToolInputReason("glob", { pattern: "**/.env*" }, cwd) !== undefined);
+	assert.ok(deniedToolInputReason("glob", { pattern: "**/.git/**" }, cwd) !== undefined);
+});
+
+test("default /genie blocks .git, .env, .cache, and junction aliases", async t => {
+	const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-genie-denied-"));
+	const outside = await fs.mkdtemp(path.join(os.tmpdir(), "omp-genie-outside-"));
+	try {
+		await fs.mkdir(path.join(cwd, ".git"), { recursive: true });
+		await fs.writeFile(path.join(cwd, ".git/config"), "https://user:fake-token@example.com/repo.git\n");
+		await fs.writeFile(path.join(cwd, ".env"), "API_KEY=FAKE_SECRET_123\n");
+		await fs.mkdir(path.join(cwd, ".cache"), { recursive: true });
+		await fs.writeFile(path.join(cwd, ".cache/secret.txt"), "CACHE_SECRET=FAKE_123\n");
+		await fs.mkdir(path.join(cwd, "src"), { recursive: true });
+		await fs.writeFile(path.join(cwd, "src/index.ts"), "export const ok = 1;\n");
+		await fs.writeFile(path.join(outside, "secret.txt"), "outside\n");
+
+		let linked = true;
+		try {
+			await fs.symlink(path.join(cwd, ".git"), path.join(cwd, "link-git"), "junction");
+			await fs.symlink(path.join(cwd, ".cache"), path.join(cwd, "link-cache"), "junction");
+			await fs.symlink(outside, path.join(cwd, "link-outside"), "junction");
+		} catch {
+			linked = false;
+			t.diagnostic("symlink/junction creation is not permitted on this host");
+		}
+
+		const { pi, state } = fakePi(["read", "grep", "glob"]);
+		genieExtension(pi);
+		await runCommand(state, "");
+		const call = async (toolName: string, input: Record<string, unknown>) => {
+			const results = await emit(state, "tool_call", { type: "tool_call", toolName, input }, "session-1", cwd);
+			return results[0] as { block?: boolean; reason?: string } | undefined;
+		};
+
+		const direct: Array<[string, Record<string, unknown>]> = [
+			["read", { path: ".git/config" }],
+			["read", { path: ".env" }],
+			["read", { path: ".cache/secret.txt" }],
+			["grep", { pattern: "fake", path: ".git" }],
+			["glob", { pattern: "**/*", path: ".git" }],
+			["glob", { pattern: "**/.git/**" }],
+		];
+		for (const [toolName, input] of direct) {
+			const result = await call(toolName, input);
+			assert.equal(result?.block, true, `${toolName} ${JSON.stringify(input)} should be blocked`);
+		}
+
+		if (linked) {
+			const aliases: Array<[string, Record<string, unknown>]> = [
+				["read", { path: "link-git/config" }],
+				["read", { path: "link-cache/secret.txt" }],
+				["read", { path: "link-outside/secret.txt" }],
+				["grep", { pattern: "fake", path: "link-git" }],
+				["glob", { pattern: "**/*", path: "link-git" }],
+				["glob", { pattern: "link-git/**" }],
+			];
+			for (const [toolName, input] of aliases) {
+				const result = await call(toolName, input);
+				assert.equal(result?.block, true, `${toolName} ${JSON.stringify(input)} should be blocked through the alias`);
+			}
+			assert.match(
+				(await deniedToolInputReasonResolved("read", { path: "link-git/config" }, cwd)) ?? "",
+				/resolves to a credential/u,
+			);
+			assert.match(
+				(await deniedToolInputReasonResolved("read", { path: "link-outside/secret.txt" }, cwd)) ?? "",
+				/resolves outside/u,
+			);
+		}
+
+		assert.equal(await deniedToolInputReasonResolved("read", { path: "src/index.ts" }, cwd), undefined);
+		assert.equal(await call("read", { path: "src/index.ts" }), undefined);
+		assert.equal(await call("grep", { pattern: "ok", path: "src" }), undefined);
+		assert.equal(await call("glob", { pattern: "src/**/*.ts" }), undefined);
+
+		const withheld = await emit(state, "tool_result", {
+			type: "tool_result",
+			toolName: "grep",
+			input: {},
+			content: [{ type: "text", text: ".git/config:1: https://user:fake-token@example.com/repo.git\n" }],
+			isError: false,
+		}, "session-1", cwd);
+		const filtered = withheld[0] as { isError?: boolean; content?: Array<{ text?: string }> };
+		assert.equal(filtered.isError, true);
+		assert.match(filtered.content?.[0]?.text ?? "", /withheld/u);
+	} finally {
+		await fs.rm(cwd, { recursive: true, force: true });
+		await fs.rm(outside, { recursive: true, force: true });
+	}
 });
 
 test("withholds grep and glob results that mention a denied path", async () => {
 	assert.equal(resultMentionsDeniedPath("read", [".env:1: SECRET=x"]), false);
 	assert.equal(resultMentionsDeniedPath("grep", ["src/a.ts:10: process.env"]), false);
 	assert.equal(resultMentionsDeniedPath("grep", [".env:1: SECRET=x"]), true);
+	assert.equal(resultMentionsDeniedPath("grep", [".git/config:1: url = https://user:fake@example.com"]), true);
+	assert.equal(resultMentionsDeniedPath("grep", [".cache/secret.txt:1: CACHE=x"]), true);
 	assert.equal(resultMentionsDeniedPath("glob", ["src/index.ts", "certs/server.key"]), true);
-	assert.deepEqual(stripDeniedReadEntries([".\n  - .cache/  0B\n  - README.md"]), [".\n  - README.md"]);
+	assert.equal(resultMentionsDeniedPath("glob", [".git/config"]), true);
+	assert.equal(resultMentionsDeniedPath("glob", [".cache/secret.txt"]), true);
+	assert.deepEqual(stripDeniedReadEntries([".\n  - .cache/  0B\n  - .git/\n  - README.md"]), [".\n  - README.md"]);
 	assert.equal(stripDeniedReadEntries([".\n  - README.md"]), undefined);
 
 	const { pi, state } = fakePi(["read", "bash"]);

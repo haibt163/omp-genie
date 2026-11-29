@@ -13,6 +13,7 @@ import {
 	GENIE_TOOL,
 	STATIC_TOOL_ALLOWLIST,
 	activeToolsForMode,
+	deniedToolInputReasonResolved,
 	deniedToolInputReason,
 	isHostSpecialTool,
 	isStaticTool,
@@ -316,7 +317,7 @@ export default function genieExtension(pi: ExtensionAPI): void {
 		},
 	});
 
-	pi.on("tool_call", (event, ctx) => {
+	pi.on("tool_call", async (event, ctx) => {
 		const run = activeRuns.get(ctx.sessionManager.getSessionId());
 		if (run === undefined) return;
 		if (event.toolName === GENIE_TOOL) {
@@ -330,7 +331,7 @@ export default function genieExtension(pi: ExtensionAPI): void {
 		}
 		if (isStaticTool(event.toolName) || isHostSpecialTool(event.toolName)) {
 			if (isStaticTool(event.toolName)) {
-				const denied = deniedToolInputReason(event.toolName, event.input, ctx.cwd);
+				const denied = await deniedToolInputReasonResolved(event.toolName, event.input, ctx.cwd);
 				if (denied !== undefined) {
 					return {
 						block: true,
