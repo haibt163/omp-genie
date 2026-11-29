@@ -5,8 +5,8 @@
 - Licence: MIT
 - Host: OMP 19.2.1
 - Main model: `dolphin/deepseek-ai/DeepSeek-V4.1-Flash`
-- Mode: default `/genie` (static-only; `read`, `grep`, `glob`, `genie_rank`)
-- Command: `omp --mode json -p "/genie" --no-session --auto-approve --max-cost 0.20 --max-time 300 -e <repo>/src/extension.ts` with the pinned clone as cwd
+- Mode: strict `/genie --strict` (static-only; `read`, `grep`, `glob`, `genie_rank`)
+- Command: `omp --mode json -p "/genie --strict" --no-session --auto-approve --max-cost 0.20 --max-time 300 -e <repo>/src/extension.ts` with the pinned clone as cwd
 - Judging: **NOT INDEPENDENTLY JUDGED** because headless mode has no interactive consent surface
 - Actual `tool_execution_start` events: `read` 19, `glob` 1, `genie_rank` 2 (one retry); no `bash`, `eval`, or `task` call
 

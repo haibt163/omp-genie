@@ -229,7 +229,7 @@ async function runFixture(
 						"--mode",
 						"json",
 						"-p",
-						"/genie",
+						"/genie --strict",
 						"--no-session",
 						"--auto-approve",
 						"--tools",
@@ -470,7 +470,7 @@ async function main(): Promise<void> {
 		generatedAt: new Date().toISOString(),
 		ompVersion: execFileSync(process.env.OMP_BIN ?? "omp", ["--version"], { encoding: "utf8" }).trim(),
 		command: {
-			genie: `omp --mode json -p /genie --no-session --auto-approve --tools read,grep,glob,genie_rank --max-cost ${MAX_COST} --max-time ${MAX_TIME} -e src/extension.ts`,
+			genie: `omp --mode json -p "/genie --strict" --no-session --auto-approve --tools read,grep,glob,genie_rank --max-cost ${MAX_COST} --max-time ${MAX_TIME} -e src/extension.ts`,
 			baseline: `omp --mode json -p "${BASELINE_PROMPT}" --no-session --auto-approve --tools read,grep,glob --max-cost ${MAX_COST} --max-time ${MAX_TIME}`,
 		},
 		repetitions,

@@ -140,7 +140,7 @@ itself uses `approval: "read"` and has no filesystem write path.
 
 ## 6. Evidence gathering
 
-`prompts/genie.md` instructs the main model to:
+In strict mode, `prompts/genie.md` instructs the main model to:
 
 1. Read the project's self-description first: `README*`, docs/roadmap, package manifests, and release
    or test process files.
@@ -223,7 +223,7 @@ interactive mechanism, otherwise rank in reduced mode and send nothing.**
   probabilities.
 - The actual returned provider/model/API is reported; the primary in the dialog is not assumed to be
   the answerer.
-- `/genie` is not consent to send evidence to an additional provider.
+- `/genie --strict` is not consent to send evidence to an additional provider.
 - **Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a marker at `.cache/genie-consent` in a cwd
   under the OS temp directory. Both are required; a normal project cannot trigger it. `.cache` is a
   denied evidence directory, so the marker is not readable as project content. The report labels the
