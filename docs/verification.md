@@ -551,3 +551,19 @@ owner's OMP environment. `npm run check` is the deterministic gate. The reposito
 `ubuntu-latest`, `macos-latest`, and `windows-latest`; the current suite passes on all three. That is
 a test result, not proof that the full extension runtime works on macOS/Linux; full runtime remains
 exercised on Windows only.
+
+## TypeSafe Jev hardening (2026-11-29)
+
+| Check | Evidence | Result | Status |
+| --- | --- | --- | --- |
+| OMP version | `omp --version` | `omp/19.3.0` | VERIFIED |
+| Credential source | OMP credential store via `omp auth export` provider names only; `TYPESAFE_API_KEY` absent | `typesafe` credential present; no value read or printed | VERIFIED |
+| Jev capability | `src/judge.ts:probeJudge` | import/settings/resolve/methods/primary/shape all true; primary `typesafe/jev-1.14.0` | VERIFIED |
+| Route probe | `scripts/judge-route-probe.ts`, fixed sentence, three questions | native; 369 ms; 402 input / 71 output; $0.000016884; all ids | VERIFIED |
+| `/genie doctor` headless | `omp --mode json -p "/genie doctor"` | route and credential reported; nothing sent; exact TUI instruction | VERIFIED |
+| `/genie doctor` live | marked temp fixture + `GENIE_EVAL_CONSENT=1` | native; 365 ms; all three ids; usage/cost | VERIFIED (harness consent) |
+| Jev triage pipeline | `/genie` on `security-token` fixture | 3 requests; 16,547 input / 2,271 output; $0.000695 Jev; one finding downgraded on support 0.30 | VERIFIED |
+| Interactive TUI consent | manual TUI attempt | Not completed; dialog path covered by fake-UI tests | UNVERIFIED (live UI) |
+
+The route decision, TypeSafe limits, and credential steps are in `docs/typesafe.md`. The evaluation
+v2 pre-registration is `docs/evals-v2-plan.md`.

@@ -11,10 +11,14 @@ import {
 	sortEvaluations,
 	evaluateCandidate,
 } from "../src/scoring.ts";
-import type { EvidenceSummary } from "../src/types.ts";
+import type { EvidenceSummary, JevObservationAnswers } from "../src/types.ts";
 
 function summary(quoteCount: number, rangeCount: number, failedCount = 0): EvidenceSummary {
 	return { quoteCount, rangeCount, failedCount, checks: [] };
+}
+
+function jev(overrides: Partial<JevObservationAnswers> = {}): JevObservationAnswers {
+	return { specific: 0.85, support: 0.9, generic: 0.15, actionable: 0.8, severity: 0.66, ...overrides };
 }
 
 test("maps citation counts to evidence strength", () => {
@@ -26,40 +30,59 @@ test("maps citation counts to evidence strength", () => {
 	assert.equal(evidenceStrength(summary(3, 0)), 5);
 });
 
-test("computes the weighted heuristic score", () => {
-	const score = computeScore(baseCandidate({ impact: 5, alignment: 5, feasibility: 5 }), 5);
+test("computes the Jev-mode weighted score", () => {
+	const score = computeScore(
+		baseCandidate({ impact: 5, alignment: 5, feasibility: 5 }),
+		5,
+		jev({ specific: 1, support: 1, actionable: 1, severity: 1, generic: 0.15 }),
+	);
 	assert.equal(score.total, 100);
-	assert.equal(score.impact, 30);
-	assert.equal(score.alignment, 30);
+	assert.equal(score.jevSpecificity, 15);
+	assert.equal(score.jevSupport, 15);
+	assert.equal(score.jevActionable, 10);
+	assert.equal(score.jevSeverity, 15);
 	assert.equal(score.evidence, 25);
-	assert.equal(score.feasibility, 15);
+	assert.equal(score.mainModel, 20);
 });
 
-test("downgrades claimed status from code-side checks", () => {
+test("computes the reduced-mode score without Jev", () => {
+	const score = computeScore(baseCandidate({ impact: 5, alignment: 5, feasibility: 5 }), 5, undefined);
+	assert.equal(score.total, 100);
+	assert.equal(score.jevSpecificity, undefined);
+	assert.equal(score.evidence, 40);
+	assert.equal(score.mainModel, 60);
+});
+
+test("downgrades claimed status from code-side checks and weak Jev support", () => {
 	assert.equal(finalEvidenceStatus("VERIFIED", summary(0, 0), undefined), "UNVERIFIED");
 	assert.equal(finalEvidenceStatus("VERIFIED", summary(1, 0), undefined), "VERIFIED");
 	assert.equal(finalEvidenceStatus("VERIFIED", summary(1, 0, 1), undefined), "CONFLICTING / INSUFFICIENT");
 	assert.equal(finalEvidenceStatus("UNVERIFIED", summary(1, 0), undefined), "UNVERIFIED");
 	assert.equal(finalEvidenceStatus("VERIFIED", summary(1, 0), 0.2), "CONFLICTING / INSUFFICIENT");
+	assert.equal(finalEvidenceStatus("VERIFIED", summary(1, 0), 0.45), "UNVERIFIED");
 });
 
 test("applies the generic cap only with the correct basis", () => {
-	assert.deepEqual(applyGenericCap(80, true, 0.7, 0), { total: 40, applied: true, basis: "independent" });
-	assert.deepEqual(applyGenericCap(80, false, undefined, 0.8), {
+	assert.deepEqual(applyGenericCap(80, jev({ generic: 0.7 }), 0), {
+		total: 40,
+		applied: true,
+		basis: "independent",
+	});
+	assert.deepEqual(applyGenericCap(80, undefined, 0.8), {
 		total: 40,
 		applied: true,
 		basis: "self_assessment",
 	});
-	assert.deepEqual(applyGenericCap(80, true, 0.3, 0.9), { total: 80, applied: false });
-	assert.deepEqual(applyGenericCap(30, true, 0.9, 0), { total: 30, applied: false, basis: "independent" });
+	assert.deepEqual(applyGenericCap(80, jev({ generic: 0.3 }), 0.9), { total: 80, applied: false });
 });
 
 test("classifies owner decisions before technical fixes", () => {
 	const owner = baseCandidate({ ownerDecision: { question: "Choose a deployment target?", options: ["A", "B"] } });
-	assert.equal(classify(owner, 80), "OWNER DECISION REQUIRED");
-	assert.equal(classify(owner, 40), "FUTURE WORK");
-	assert.equal(classify(baseCandidate({ impact: 4 }), 80), "MUST FIX / VERIFY NOW");
-	assert.equal(classify(baseCandidate({ impact: 3 }), 80), "FUTURE WORK");
+	assert.equal(classify(owner, 80, jev()), "OWNER DECISION REQUIRED");
+	assert.equal(classify(owner, 40, jev()), "FUTURE WORK");
+	assert.equal(classify(baseCandidate({ impact: 4 }), 80, jev({ severity: 0.7 })), "MUST FIX / VERIFY NOW");
+	assert.equal(classify(baseCandidate({ impact: 3 }), 80, jev({ severity: 0.4 })), "FUTURE WORK");
+	assert.equal(classify(baseCandidate({ impact: 4 }), 80, undefined), "MUST FIX / VERIFY NOW");
 });
 
 test("prefixes unverified prompts with verification", () => {
@@ -69,7 +92,7 @@ test("prefixes unverified prompts with verification", () => {
 	assert.match(buildNextPrompt(candidate, "CONFLICTING / INSUFFICIENT"), /If confirmed:/u);
 });
 
-test("evaluates and sorts candidates with judge answers", () => {
+test("evaluates and sorts candidates with Jev answers", () => {
 	const low = evaluateCandidate(
 		baseCandidate({ id: "low", title: "Low", impact: 2, alignment: 2, feasibility: 2 }),
 		summary(0, 0),
@@ -78,7 +101,7 @@ test("evaluates and sorts candidates with judge answers", () => {
 	const high = evaluateCandidate(
 		baseCandidate({ id: "high", title: "High", impact: 5, alignment: 5, feasibility: 5 }),
 		summary(2, 0),
-		{ generic: 0.1, support: 0.9, impact: { score: 3, confidence: 0.8 } },
+		jev(),
 	);
 	assert.equal(high.finalEvidenceStatus, "VERIFIED");
 	assert.equal(high.classification, "MUST FIX / VERIFY NOW");

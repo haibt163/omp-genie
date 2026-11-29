@@ -50,18 +50,25 @@ For each lens, record one of:
 `no_finding` is not proof that the area is clean. Never describe an incomplete inspection as a
 completed audit.
 
-## 3. Propose candidates
+## 3. Propose observations (generate wide)
 
-Propose at most five candidates. Fewer is better when fewer are justified. Do not pad with generic
-advice. A candidate must be specific to this project and explain:
+Propose up to 25 raw observations across the nine lenses. This is a wide sweep: include every
+specific, evidence-backed observation you find, not only the three you would recommend. Do not pad
+with generic advice, and do not invent problems. Missing information is a reason to investigate, not
+a confirmed defect.
 
-- what you observed, in concrete terms;
-- where the evidence came from (path and line range when possible);
+Each observation must include:
+
+- a short project-specific title;
+- the lens it came from;
+- the claim: what you observed, in concrete terms;
+- evidence: path and line range plus the exact quote you relied on;
 - why it matters for this project's apparent goals;
-- what should be verified or done next;
-- what evidence or result would change its ranking.
+- the cheapest verification step or action;
+- the exact next prompt a maintainer can run after verification;
+- provisional `impact`, `alignment`, and `feasibility` (1–5) and a self-assessed `confidence` (0–1).
+  These are inputs to a reduced-weight component; TypeSafe Jev supplies most of the ranking.
 
-Do not invent problems. Missing information is a reason to investigate, not a confirmed defect.
 Do not quote `.env` files, credentials, private keys, tokens, or secrets. If you encounter one, name
 the file and the risk without reproducing the value.
 
@@ -69,13 +76,15 @@ For each file citation, provide the exact quote you relied on. If you cannot est
 numbers, say so and omit them rather than guessing. Prefer two or three strong citations over many
 weak ones.
 
-Do not use subagents. Do not call `genie_rank` more than once.
+Do not use subagents. Do not call `genie_rank` more than once before its result.
 
 ## 4. Call `genie_rank`
 
-Pass the completed project goals, assumptions, all nine lens results, and the candidates to the
-`genie_rank` tool. It validates citations, applies the heuristic score and classification, optionally
-requests independent review, and returns the final report.
+Pass the completed project goals, assumptions, all nine lens results, and the observations to the
+`genie_rank` tool. It validates citations locally, triages every observation with TypeSafe Jev
+(project-specific, quote support, generic advice, actionable soon, severity), clusters duplicates in
+code, ranks the survivors, and returns the top three with exact prompts. The Jev call happens only
+after an interactive consent dialog; headless or no-key runs use a labelled reduced ranking.
 
 Use these exact JSON keys:
 
@@ -84,7 +93,8 @@ Use these exact JSON keys:
   `dependencies`, `roadmap_intent`, `release_operations`;
 - lens status: `finding`, `no_finding`, `not_inspected`, `not_applicable`;
 - evidence kind: `file`, `git`, `issue`, `other`;
-- evidence status: `VERIFIED`, `UNVERIFIED`, `CONFLICTING_INSUFFICIENT`.
+- evidence status: `VERIFIED`, `UNVERIFIED`, `CONFLICTING_INSUFFICIENT`;
+- the observation array key is `observations`.
 
 Use the focus value exactly as supplied: `{{FOCUS}}`.
 
@@ -93,8 +103,8 @@ Use the focus value exactly as supplied: `{{FOCUS}}`.
 After `genie_rank` returns, the extension displays the exact report as a Genie transcript row. Do not
 repeat, summarize, or reformat it. Reply with one short sentence pointing to the report, or say nothing
 else. If the tool returns a validation error, correct only the named fields and call it once more. If it
-returns no candidates, say so plainly; do not invent work.
+returns no observations, say so plainly; do not invent work.
 
 The report is heuristic and evidence-scoped. It is not a probability, a calibrated risk estimate, or
-proof that an unverified issue exists. A proposed verification command is not evidence that the
-finding is real.
+proof that an unverified issue exists. Jev probabilities are calibrated by TypeSafe in general, but
+they are not calibrated for this project's decision thresholds.

@@ -1,33 +1,36 @@
 # Compatibility record
 
-Last updated: 2026-11-27. Core extension and judge adapter are separate claims.
+Last updated: 2026-11-29. Core extension and Jev adapter are separate claims.
 
 ## Tested
 
 | Check | Version | Evidence | Status |
 | --- | --- | --- | --- |
-| Deterministic suite (`npm run check`) | 19.2.1 on Windows | 58 tests, 57 pass, 1 symlink test skipped on this host | VERIFIED |
-| Remote CI matrix | 19.2.1 | CI badge on the repository: `ubuntu-latest`, `macos-latest`, `windows-latest`; 58 tests, 57 pass, 1 symlink test skipped | VERIFIED |
+| Deterministic suite (`npm run check`) | 19.2.1 on Windows | 59 tests, 58 pass, 1 symlink test skipped on this host | VERIFIED |
+| Remote CI matrix | 19.2.1 | CI badge on the repository: `ubuntu-latest`, `macos-latest`, `windows-latest`; 59 tests, 58 pass, 1 symlink test skipped | VERIFIED |
 | Extension loads headless | 19.2.1 | `omp --mode json -p "/genie" --no-session -e src/extension.ts` completed | VERIFIED |
 | Default static-only live run | 19.2.1 | `npm run safety:live`; no bash/eval/task call, marker file absent with `--auto-approve` | VERIFIED |
-| Judge capability probe | 19.2.1 | `omp --mode json -p "/genie-canary" --no-session -e scripts/omp-capability-probe.ts`; import/settings/resolve/methods/primary/shape all true; primary `typesafe/jev-1.14.0` | VERIFIED (probe only) |
-| Consent-gated real judge request | 19.2.1 | `scripts/judge-acceptance.ps1` exists; no interactive owner run was performed in this hardening pass | UNVERIFIED |
+| Jev capability probe | 19.2.1 and 19.3.0 | import/settings/resolve/methods/primary/shape all true; primary `typesafe/jev-1.14.0` | VERIFIED (probe only on 19.2.1) |
+| Real Jev request | 19.3.0 | `/genie doctor` on a marked temp fixture; `typesafe/jev-1.14.0`, native, 365 ms, all answer ids, usage/cost | **VERIFIED** (harness consent) |
+| Route probe | 19.3.0 | `scripts/judge-route-probe.ts`; native, 369 ms, 402 input / 71 output, $0.000016884 | **VERIFIED** |
+| Interactive TUI consent dialog | 19.3.0 | Not completed live; deterministic tests use a fake UI | UNVERIFIED (live UI) |
 
-The capability probe is not a judge request. It does not spend judge tokens and does not prove the
-remote backend answers. Only an observed consent-based call can make the judge network path VERIFIED.
+The capability probe is not a Jev request. The doctor and route probe are. They prove the network path
+and answer-id validation; they do not prove the interactive TUI dialog was exercised live.
 
 ## Version table
 
-| Version | Core extension | Judge capability probe | Judge network | Classification |
+| Version | Core extension | Jev capability probe | Jev network | Classification |
 | --- | --- | --- | --- | --- |
-| 19.2.1 | Tested: deterministic + live static | Passed 2026-11-27 | UNVERIFIED (no consent-based live call) | Tested / probe passed |
-| 19.2.2–19.2.x | Expected, not run | Not run | Allowed only if probe passes | Expected-unverified |
-| 19.3–19.x | Untested, warning | Not run | Allowed only if probe passes; dialog/report say **UNTESTED OMP VERSION** | Untested-with-warning |
+| 19.2.1 | Tested: deterministic + live static | Passed 2026-11-27 | Not observed on this version | Tested / probe passed |
+| 19.3.0 | Live static and Jev triage run | Passed 2026-11-29 | **VERIFIED** | Probe passed / network verified; still labelled untested |
+| 19.3.1–19.x | Untested, warning | Not run | Allowed only if probe passes; dialog/report say **UNTESTED OMP VERSION** | Untested-with-warning |
 | < 19.2.1 | Unsupported | Not run | Disabled if probe fails | Capability-failing (expected) |
 | >= 20 | Untested, warning; peer range excludes npm install | Not run | Source `-e` only; allowed only if probe passes; dialog/report say **UNTESTED OMP VERSION** | Untested-with-warning (source only) |
-| Any version where import, `resolveJudge`, settings, judge resolution, required methods, primary model, or adapter-shape checks fail | Core report still works | Fails | **NOT INDEPENDENTLY JUDGED** | Capability-failing |
+| Any version where import, `resolveJudge`, settings, judge resolution, required methods, primary model, or adapter-shape checks fail | Core report still works | Fails | **Reduced ranking** | Capability-failing |
 
-No range is labelled tested because one release passed. The tested claim is 19.2.1 only.
+No range is labelled tested because one release passed. The tested claim is 19.2.1 only; 19.3.0 has
+live network evidence but remains labelled untested for the adapter.
 
 ## Probe definition
 
@@ -39,12 +42,12 @@ No range is labelled tested because one release passed. The tested claim is 19.2
 4. `resolveJudge({ settings, registry, sessionModel, sessionId, purpose: "genie" })` returns a handle.
 5. The handle has `withCandidate` or `judge`, and `primaryModel` is callable.
 6. `primaryModel()` returns provider, model id, API, and base URL.
-7. The adapter's own `noul`/`score` question and answer shape round-trips through the interpreter.
+7. The adapter's own `noul`/`choice` question and answer shape round-trips through the Jev parser.
 8. The primary model is not the active model's family.
 
-Steps 1–7 are required for any judge use. Step 8 refuses a non-independent answer. The actual result
-must separately contain provider, model, API, and every expected answer id; otherwise the run is
-**NOT INDEPENDENTLY JUDGED**.
+Steps 1–7 are required for any Jev use. Step 8 refuses a non-independent answer. The actual result
+must separately contain provider, model, API, and every expected answer id; otherwise the whole run is
+reduced.
 
 ## Reproduce
 

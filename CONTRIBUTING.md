@@ -3,9 +3,9 @@
 ## Scope
 
 Genie is a small OMP extension for project-wide opportunity discovery. Keep changes inside that
-scope: no code review bot, task runner, autonomous agent, Jev integration, MCP server, vector
-database, orchestration framework, persistent recommendation store, background hook, or automatic
-repository change.
+scope: no code review bot, task runner, autonomous agent, MCP server, vector database, orchestration
+framework, persistent recommendation store, background hook, or automatic repository change. TypeSafe
+Jev triage is the one external judgment seam; keep it behind `src/judge.ts` + `src/jev.ts`.
 
 ## Setup
 
@@ -25,22 +25,23 @@ same command on Windows, macOS, and Linux.
 
 1. Do not copy text or code from unlicensed projects. Prompts and rubrics must be original writing.
 2. Keep every internal OMP import isolated and capability-gated. The judge adapter must stay in
-   `src/judge.ts`; do not scatter internal imports. Do not add a version regex as a substitute for a
-   runtime capability check.
-3. Do not send evidence outside the user-invoked `/genie` flow. Do not bypass the TUI consent check.
-   Do not show credentials or URL secrets in the dialog.
+   `src/judge.ts` and the Jev batching/parsing in `src/jev.ts`; do not scatter internal imports. Do not
+   add a version regex as a substitute for a runtime capability check.
+3. Do not send evidence outside the user-invoked `/genie` flow. Do not bypass the TUI consent check
+   except through the marked eval-only gate. Do not show credentials or URL secrets in the dialog.
 4. Never present an unverified or conflicting finding as a confirmed defect. The next prompt for an
    unverified finding must start with verification.
 5. Keep default `/genie` static-only. Do not add `bash`, `eval`, `debug`, `task`, MCP, or another
    execution-capable tool to the allowlist. The extension never executes a recommendation or a
    verification command; the next prompt is for the user to run under their own approval policy.
-6. Do not make the independent judge's impact answer a scoring input without an evaluation and an
-   explicit design decision. It is advisory/display-only.
+6. Jev probabilities are the primary ranking input; the weights are provisional and heuristic. Do not
+   describe them as calibrated for this project's decision thresholds. Tune only on dev fixtures and
+   never after seeing held-out results.
 7. Do not claim comprehensive secret protection. Add planted-secret tests for new patterns and
    document false positives.
 8. Do not add a database, persistent cache, telemetry, background timer, or network listener.
-9. Candidate validation, citation checks, scoring, classification, and evidence-status downgrades
-   belong in code, not in model prose.
+9. Observation validation, citation checks, scoring, classification, duplicate clustering, and
+   evidence-status downgrades belong in code, not in model prose.
 10. Keep `prompts/genie.md` and `prompts/rubric.md` readable and editable by users.
 11. Do not publish, create releases, or configure a remote as part of normal development.
 
@@ -52,20 +53,20 @@ Deterministic tests cover:
 - path exclusions, traversal, symlink escapes, binary/oversize files;
 - quote/range checks;
 - secret redaction and terminal-control stripping;
-- scoring, generic cap, classification, evidence status;
-- judge interpretation, incomplete answers, missing answer ids, missing attribution, degraded mode;
-- consent refusal, unavailable UI, backend attribution, endpoint-host sanitisation;
+- scoring, generic cap, classification, evidence status, Jev probability weighting;
+- Jev question batches, missing answers, duplicate clustering, attribution, reduced mode;
+- consent refusal, unavailable UI, endpoint-host sanitisation, eval-only consent gate;
 - static allowlist parsing, fail-closed activation, tool-call blocking, restoration after
-  completion/continue/failure/session transition;
-- verification mode never activating an execution tool.
+  completion/continue/abort/session transition;
+- denied-path blocking and withheld grep/glob results;
+- doctor route/report and fixed-request shape.
 
 Live model evaluation is opt-in and never part of CI:
 
 ```sh
 GENIE_SAFETY_EVAL=1 npm run safety:live
 GENIE_LIVE_EVAL=1 npm run eval:live
-GENIE_LIVE_EVAL=1 GENIE_EVAL_FILTER=docs-drift npm run eval:live
-GENIE_LIVE_EVAL=1 GENIE_EVAL_REPETITIONS=3 npm run eval:live
+GENIE_V2_EVAL=1 GENIE_V2_SPLIT=dev GENIE_V2_REPS=1 node --experimental-strip-types scripts/eval-v2.ts
 ```
 
 PowerShell: `$env:GENIE_LIVE_EVAL = "1"` before the command. Live runs copy fixtures to temp

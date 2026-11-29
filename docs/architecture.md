@@ -27,15 +27,15 @@ flowchart TD
     T --> G["Main model reads files and sweeps nine lenses"]
     G --> A{"Material ambiguity?"}
     A -- yes --> Q["Ask one focused question; stop"]
-    A -- no --> K["Up to 5 structured candidates -> genie_rank"]
+    A -- no --> K["Up to 25 raw observations -> genie_rank"]
     K --> C["Validate shape, limits, citations"]
-    C --> H["Local sanitisation + 16 KiB judge state"]
-    H --> J{"TUI + consent + judge capability?"}
-    J -- yes --> X["Consent dialog -> judge -> actual backend/usage"]
-    J -- no --> D["Degraded: NOT INDEPENDENTLY JUDGED"]
-    X --> O["Compute heuristic score/classification/top 3"]
+    C --> H["Local sanitisation + 32 KiB per Jev batch"]
+    H --> J{"TUI/eval consent + Jev capability + credentials?"}
+    J -- yes --> X["Consent dialog -> Jev triage + duplicate pass -> actual backend/usage"]
+    J -- no --> D["Reduced ranking: evidence + main model, labelled"]
+    X --> O["Rank in code; dedupe clusters; top 3"]
     D --> O
-    O --> P["Custom genie-report row + exact prompts + proposed commands"]
+    O --> P["Custom genie-report row + exact prompts"]
     P --> Z["Restore original active tools"]
 ```
 
@@ -55,16 +55,16 @@ Claude Code extension.
 | Read host version | `pi.pi.VERSION` | injected package exports; `extensibility/extensions/types.ts:1944` | Public; verified live |
 | Read project paths | `ctx.cwd` | `types.ts:838-839` | Public |
 | Consent / picker | `ctx.ui.confirm` / `ctx.ui.select`; gate on `ctx.mode === "tui" && ctx.hasUI` | `types.ts:393-394`, `825-849`; `docs/extensions.md:1044-1049`, `1245-1247` | Public; TUI only |
-| Resolve/inspect judge | `resolveJudge({settings, registry, sessionModel, sessionId, purpose})` | `judgment/index.ts:459-461`; `JudgeDeps` `97-135` | Internal package export; capability-gated |
+| Resolve/inspect Jev | `resolveJudge({settings, registry, sessionModel, sessionId, purpose})` | `judgment/index.ts:459-461`; `JudgeDeps` `97-135` | Internal package export; capability-gated |
 | Live settings | `ctx.modelRegistry.mirrorInputs().settings` | `model-registry.ts:881-883` | Public accessor returning internal shape |
-| Judge primary/fallbacks | `primaryModel()`; `config/model-resolver.resolveRoleChain`, `config/model-roles.roleCandidatePool` | `judgment/index.ts:567-574`; `model-resolver.ts:1847-1883` | Internal; fallback list degrades to text |
-| One judge request | `judge.withCandidate(...)` / `judge.judge({state, questions})` | `judgment/index.ts:510-578`; `ai/judgment/types.ts:116-143` | Internal; capability-gated |
+| Jev primary/fallbacks | `primaryModel()`; `config/model-resolver.resolveRoleChain`, `config/model-roles.roleCandidatePool` | `judgment/index.ts:567-574`; `model-resolver.ts:1847-1883` | Internal; fallback list degrades to text |
+| One Jev request | `judge.withCandidate(...)` / `judge.judge({state, questions})` | `judgment/index.ts:510-578`; `ai/judgment/types.ts:116-143` | Internal; capability-gated |
 | Actual backend + usage | `JudgmentResult { api, provider, model, answers, usage }` | `judgment/index.ts:1023-1029` | Required for attribution |
 
-**Version boundary.** Core extension APIs were tested on 19.2.1. The judge adapter is not gated by a
-version regex. It is allowed only when every runtime capability check passes. Anything else disables
-independent judgement with a visible reason; the core report still works. An untested OMP version is
-allowed through the same checks but is labelled **UNTESTED OMP VERSION** in the dialog and report.
+**Version boundary.** Core extension APIs were tested on 19.2.1. The Jev adapter is not gated by a
+version regex. It is allowed only when every runtime capability check passes. Anything else uses a
+labelled reduced ranking with a visible reason; the core report still works. An untested OMP version
+is allowed through the same checks but is labelled **UNTESTED OMP VERSION** in the dialog and report.
 
 ## 4. Execution safety
 
@@ -138,7 +138,7 @@ itself uses `approval: "read"` and has no filesystem write path.
 3. Sweep nine fixed lenses: correctness, security, architecture, performance, tests/CI, documentation,
    dependencies, roadmap/intent, release/operations. Each is `finding`, `no_finding`,
    `not_inspected`, or `not_applicable`.
-4. Propose at most five project-specific, evidence-backed candidates. Generic advice is penalised.
+4. Propose up to 25 raw, project-specific, evidence-backed observations. Generic advice is penalised.
 5. Call `genie_rank` exactly once.
 6. Present the tool's report; do not re-rank or add findings.
 
@@ -146,23 +146,22 @@ Static mode has no git, `gh`, shell, tests, builds, or network. The model must m
 `not_inspected` and cannot claim commit history, issue metadata, or a passing test as evidence. This
 is a real loss compared with a tool-capable turn.
 
-## 7. Candidate validation
+## 7. Observation validation
 
 `genie_rank` rejects malformed input with a specific correction message and `isError: true`. Limits:
 
 | Field | Limit |
 | --- | --- |
-| Candidates | 0–5 |
+| Observations | 0–25 |
 | Goals summary | 1–1200 chars |
 | Lens entries | exactly 9, one per lens |
 | Title | 1–160 chars |
 | Observed / why it matters / verify-or-do | 1–800 chars each |
-| Evidence items per candidate | 0–6 |
+| Evidence items per observation | 0–6 |
 | Evidence quote | ≤400 chars |
 | Next prompt | 1–4000 chars |
 | Owner-decision question | 8–400 chars, 2–5 options |
 | What would change ranking | 1–500 chars |
-| Verification commands | 0–3, single-line command ≤500 chars, purpose ≤200 chars |
 
 ### Citation checks
 
@@ -180,34 +179,42 @@ verified ranges when no quote is available) with no failures can be **VERIFIED**
 
 Genie sanitises its own payload; OMP's secret subsystem is not reused.
 
-- **Never sent to the judge:** conversation, full files, tool transcripts, raw `nextPrompt`, system
-  prompts, images, binary content.
-- **Sent:** project goals, focus, assumptions, lens coverage, and per-candidate title, lens, observed,
-  why it matters, verify-or-do, sanitised evidence path/line/quote, citation status.
-- **Limits:** 16 KiB total UTF-8; oversize input is rejected, not silently truncated.
+- **Never sent to Jev:** conversation, full files, tool transcripts, raw `nextPrompt`, system
+  prompts, images, binary content, credentials, endpoint secrets.
+- **Sent per triage batch:** project goals, focus, assumptions, and up to 8 observations with id,
+  title, lens, claim, why-it-matters, and sanitised evidence path/line/quote.
+- **Sent in the duplicate pass:** project goals, observation ids/titles/lenses only.
+- **Limits:** one sanitised batch is rejected above 32 KiB. TypeSafe's request limit is 64k tokens
+  per request and 32k per question; batches are capped at 8 observations.
 - **Path exclusions:** `.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`,
-  `.npmrc`, `.pypirc`, `.netrc`, `secrets.*`, credential stores, `.git/`, `node_modules/`, build output,
-  binary/oversize files.
+  `.npmrc`, `.pypirc`, `.netrc`, `secrets.*`, `.ssh/`, `.aws/`, `.gnupg/`, `.kube/`, `.git/`,
+  `node_modules/`, build output, binary/oversize files.
 - **Content redaction:** common token/key formats, JWTs, Bearer headers, PEM blocks, connection URLs
   with passwords, and conservative password/secret/token assignments. This is best-effort; false
   positives and negatives are possible.
+- The report and dialog show the primary route and sanitised endpoint host, never a credential.
 
 ## 9. Consent
 
-One rule everywhere: **no judge transmission without affirmative consent through an available
-interactive mechanism, otherwise degrade and send nothing.**
+One rule everywhere: **no Jev transmission without affirmative consent through an available
+interactive mechanism, otherwise rank in reduced mode and send nothing.**
 
 - Requires `ctx.mode === "tui" && ctx.hasUI` and an affirmative `ctx.ui.confirm`.
 - The dialog names the primary provider/model/API and sanitised endpoint host, lists configured
-  fallback candidates when enumerable, states where OMP takes them when not, lists evidence categories
-  and approximate sanitised bytes, and says another provider may answer.
-- Declined, no UI, headless, RPC, ACP, no credentials, same-family route, capability failure, partial
-  answers, missing attribution, or error: **NOT INDEPENDENTLY JUDGED** with a short reason.
+  fallback candidates when enumerable, states where OMP takes them when not, lists observation count,
+  request count, evidence categories, and approximate sanitised bytes, and says another provider may
+  answer.
+- Declined, no UI, headless, RPC, ACP, no credentials, same-family route, capability failure, missing
+  answers, missing attribution, or error: **reduced ranking** with a short reason; no invented
+  probabilities.
 - The actual returned provider/model/API is reported; the primary in the dialog is not assumed to be
   the answerer.
 - `/genie` is not consent to send evidence to an additional provider.
+- **Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a `.genie-eval-fixture` marker in a cwd under
+  the OS temp directory. Both are required; a normal project cannot trigger it. The report labels
+  the run as harness consent.
 
-## 10. Judge adapter
+## 10. Jev adapter
 
 `src/judge.ts` owns every internal OMP judgement dependency and all capability checks.
 
@@ -221,65 +228,69 @@ interactive mechanism, otherwise degrade and send nothing.**
   `config/model-resolver.resolveRoleChain("judge", settings, pool)`. If those internal subpaths are
   unavailable, keep the judge and show the textual route
   (`modelRoles.judge` → `retry.fallbackChains.judge` / role defaults → session-model fallback).
-- Call `withCandidate` with one state and all questions; report the returned `kind` (`native` / prompted).
-- Require every expected answer id, plus non-empty `api`, `provider`, and `model`. Missing anything is
-  degraded, never partially invented.
-- Report usage/cost returned by the judge and state that it is not in OMP's session ledger.
+- Call `withCandidate` with one state and its question batch; report the returned `kind`
+  (`native` / prompted).
+- Require every expected answer id, plus non-empty `api`, `provider`, and `model`. Missing anything
+  degrades the whole run to reduced mode; no partial probabilities are used.
+- Report usage/cost returned by Jev and state that it is not in OMP's session ledger.
 - On an untested OMP version, allow only if all checks pass and label **UNTESTED OMP VERSION**.
 
-Judge questions per candidate:
+Jev questions per observation (five, batched at up to 8 observations):
 
+- `noul`: is this materially specific to this project?
+- `noul`: does the quoted evidence directly support the claim?
 - `noul`: would this apply to almost any repository? (generic control)
-- `noul`: does the supplied evidence support the observation? (evidence-support downgrade)
-- `score`: how much would this improve the stated goals? (advisory/display-only; not scored)
+- `noul`: can a maintainer verify and act on it in one session?
+- `choice`: severity `low` / `medium` / `high` / `critical`, probability-weighted in code.
+
+A separate duplicate pass asks one `choice` per observation after the first: which earlier
+observation, if any, makes the same point? Code unions choices with probability ≥ 0.60 and keeps the
+highest-ranked member.
 
 ## 11. Scoring and classification
 
-Impact, alignment, and feasibility are main-model inputs (75% combined); evidence strength is computed
-by code from citation checks (25%). The judge is secondary: it can cap a generic item and downgrade
-evidence support. Its impact rating is advisory/display-only and does not enter the total.
+Jev supplies 55 of 100 points; checked evidence 25; the main model keeps a reduced 20.
 
-The unused judge impact question is retained deliberately: it is displayed as an independent second
-opinion beside the main model's impact, and removing it would change the report surface and require a
-fresh evaluation. It is not a hidden score input, and no formula change was made to make the judge
-look influential.
-
-| Component | Weight | Formula |
+| Component | Weight | Source |
 | --- | ---: | --- |
-| Impact | 30 | `((impact - 1) / 4) * 30` |
-| Alignment | 30 | `((alignment - 1) / 4) * 30` |
-| Evidence strength | 25 | `((strength - 1) / 4) * 25` |
-| Feasibility | 15 | `((feasibility - 1) / 4) * 15` |
-| **Total** | **100** | rounded sum |
+| Project-specific probability | 15 | Jev noul |
+| Quote-support probability | 15 | Jev noul |
+| Actionable-soon probability | 10 | Jev noul |
+| Severity | 15 | Jev choice, probability-weighted |
+| Evidence strength | 25 | Code, citation checks |
+| Main model (impact/alignment/feasibility) | 20 | Main model |
+
+Reduced mode (no Jev): evidence 40, main model 60.
 
 Evidence strength: 5 = three or more verified quotes; 4 = two verified quotes; 3 = one verified quote
 or two verified ranges; 2 = one verified range; 1 = no verified file citation.
 
-**Generic cap:** independent `generic ≥ 0.65` caps at 40 and is labelled independent. In degraded mode
-only, `genericRisk ≥ 0.70` applies the same cap and is labelled self-assessment.
+**Generic cap:** Jev `generic ≥ 0.65` caps at 40 and is labelled independent. In reduced mode only,
+`genericRisk ≥ 0.70` applies the same cap and is labelled self-assessment.
 
-**Evidence support:** independent `support ≤ 0.35` downgrades to **CONFLICTING / INSUFFICIENT**, shown
-as a disagreement.
+**Evidence support:** Jev `support ≤ 0.35` downgrades to **CONFLICTING / INSUFFICIENT**;
+`0.35 < support < 0.50` downgrades to **UNVERIFIED**.
 
 **Classification order:**
 
 1. Valid `ownerDecision` and score ≥ 50 → **OWNER DECISION REQUIRED**.
-2. Score ≥ 70 and impact ≥ 4 → **MUST FIX / VERIFY NOW**.
+2. Score ≥ 70 and Jev severity ≥ 0.60 (or impact ≥ 4 in reduced mode) → **MUST FIX / VERIFY NOW**.
 3. Otherwise → **FUTURE WORK**.
 
 The label is always **Priority score (heuristic)**. It is not a probability, expected value, or
-calibrated risk.
+calibrated risk. Weights are provisional and tuned on development fixtures only.
 
 ## 12. Output
 
-At most the top three by final score. The report contains:
+At most the top three after duplicate clustering. The report contains:
 
 - execution mode, OMP version, main model;
 - focus, goals, assumptions, inspected/not-inspected lenses;
+- Jev route/backend, request count, per-observation probabilities, usage, and duplicate clusters, or
+  the reduced-mode reason;
 - per recommendation: title, classification, evidence status, heuristic score and components,
   citations and checks, why it matters, verification step, exact next prompt, main-model confidence
-  (self-assessment), independent judge details or **NOT INDEPENDENTLY JUDGED**, remaining uncertainty,
-  and what would change the ranking;
+  (self-assessment), remaining uncertainty, and what would change the ranking;
 - a footer pointing to `/genie-run <n>` in the TUI and the heuristic disclaimer.
 
 The tool also queues the same report as a custom `genie-report` row via `pi.sendMessage(...,
@@ -294,26 +305,28 @@ excludeFromContext: true)`, so the authoritative report is visible even if the m
 | Tool restriction fails or leaves an unexpected tool | Restore snapshot; refuse to start. |
 | `sendUserMessage` rejected | Restore snapshot; notify. |
 | Model asks a material question | One question, no ranking; user reruns. |
-| No candidates | "No evidence-backed candidates met the bar"; no padding. |
-| Invalid/oversize candidate | Tool error with correction; model may retry once. |
+| No observations | "No evidence-backed observations met the bar"; no padding. |
+| Invalid/oversize observation | Tool error with correction; model may retry once. |
 | Citation failed | Downgrade; never claim verified; continue. |
-| Judge import/settings/method/shape fail | Degraded with capability reason. |
-| Judge no credentials/model | Degraded. |
-| Judge declines/no UI | Degraded; nothing sent. |
-| Judge same family as active | Degraded; not independent. |
-| Judge partial/missing answer id | Degraded; no invented scores. |
-| Judge result missing provider/model/API | Degraded; unattributed. |
+| Jev import/settings/method/shape fail | Reduced ranking with capability reason. |
+| Jev no credentials/model | Reduced ranking. |
+| Consent declined/no UI | Reduced ranking; nothing sent. |
+| Jev same family as active | Reduced ranking; not independent. |
+| Jev partial/missing answer id | Whole run reduced; no invented probabilities. |
+| Jev result missing provider/model/API | Whole run reduced; unattributed. |
+| Jev timeout/error | Whole run reduced; reason shown. |
 | Custom report row fails | Tool result still carries the report. |
 | Restore fails on session transition | Cancel the transition and notify. |
 | User abort | Abort propagation; terminal end restores. |
 
-Degraded reports always say **NOT INDEPENDENTLY JUDGED** and never show invented judge scores,
-backends, probabilities, usage, or cost.
+Reduced reports always label the reason and never show invented judge scores, backends,
+probabilities, usage, or cost.
 
 ## 14. Privacy and side effects
 
 - The main provider receives what the main model reads, as in any OMP turn.
-- The judge receives only the sanitised, bounded payload, only after affirmative interactive consent.
+- TypeSafe Jev receives only the sanitised, bounded observation payload, only after affirmative
+  interactive consent (or the marked eval-only gate).
 - Redaction is best-effort; it is not comprehensive secret detection.
 - No telemetry, analytics, background timers, persistent recommendation database, or file writes.
 - Local file reads are bounded, read-only, inside `ctx.cwd`, and never logged.
@@ -344,15 +357,15 @@ follow-up execution, or in-extension verification command execution.
 
 Deterministic (no model):
 
-- candidate validation and limits;
+- observation validation and limits;
 - citation path/range/quote checks, symlink/escape/deny-list cases;
 - secret pattern redaction and false-positive cases;
 - size limits;
 - scoring formula, evidence strength, generic cap, classification order;
 - evidence-status downgrade and unverified prompt prefix;
-- consent refusal/no-UI/degraded mode using a mocked judge;
+- consent refusal/no-UI/reduced mode using a mocked Jev probe;
 - answer-id validation, attribution rejection, endpoint host sanitisation;
-- backend attribution and partial-answer handling;
+- Jev batching, missing answers, duplicate clustering, usage;
 - static allowlist parsing, fail-closed activation, tool-call blocking, restoration after
   completion/continue/abort/failure/switch;
 - denied-path blocking and withheld grep/glob results;
@@ -360,10 +373,10 @@ Deterministic (no model):
 
 Host/live (opt-in):
 
-- extension loads in `omp` and registers `/genie`, `/genie-run`, `genie_rank`;
+- extension loads in `omp` and registers `/genie`, `/genie-run`, `/genie doctor`, `genie_rank`;
 - default static-only run with a marker-writing fixture and `--auto-approve`;
-- judge capability probe on 19.2.1;
-- owner acceptance script for a real consent-based judge call (not run in this pass);
+- Jev capability probe on 19.2.1;
+- `/genie doctor` and route probe on 19.3.0;
 - Genie vs plain-prompt fixture suite.
 
 Model-quality evaluation is opt-in. Fixtures and ground truth are separate; the harness must not let

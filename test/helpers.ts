@@ -99,43 +99,47 @@ export function fakeContext(options: FakeContextOptions): { ctx: ExtensionContex
 	return { ctx, ui };
 }
 
-export function fakeJudgeAnswers(candidateIds: string[]): Record<string, unknown> {
-	const answers: Record<string, unknown> = {};
-	for (const id of candidateIds) {
-		answers[`${id}_generic`] = { type: "noul", noul: 0.2 };
-		answers[`${id}_support`] = { type: "noul", noul: 0.9 };
-		answers[`${id}_impact`] = { type: "score", score: 3.5, confidence: 0.8, probabilities: {} };
-	}
-	return answers;
-}
-
 export function fakeProbe(
-	candidateIds: string[],
+	_candidateIds: string[],
 	overrides: { generic?: number; support?: number; fail?: boolean } = {},
 ): JudgeProbe {
-	const answers = fakeJudgeAnswers(candidateIds);
-	if (overrides.generic !== undefined) {
-		for (const id of candidateIds) {
-			answers[`${id}_generic`] = { type: "noul", noul: overrides.generic };
-		}
-	}
-	if (overrides.support !== undefined) {
-		for (const id of candidateIds) {
-			answers[`${id}_support`] = { type: "noul", noul: overrides.support };
-		}
-	}
 	const candidateJudge = {
-		judge: async (_request: { state: unknown; questions: Record<string, unknown> }) => ({
-			api: "test",
-			provider: "judge-provider",
-			model: "judge-model",
-			answers,
-			usage: { input: 100, output: 20, totalTokens: 120, cost: { total: 0.001 } },
-		}),
+		judge: async (request: { state: unknown; questions: Record<string, unknown> }) => {
+			const answers: Record<string, unknown> = {};
+			for (const id of Object.keys(request.questions)) {
+				if (id.endsWith("_severity")) {
+					answers[id] = {
+						type: "choice",
+						choice: "high",
+						probabilities: { low: 0.05, medium: 0.15, high: 0.6, critical: 0.2 },
+						confidence: 0.7,
+					};
+				} else if (id.endsWith("_duplicate_of")) {
+					answers[id] = { type: "choice", choice: "none", probabilities: { none: 1 }, confidence: 1 };
+				} else if (id.endsWith("_generic")) {
+					answers[id] = { type: "noul", noul: overrides.generic ?? 0.15 };
+				} else if (id.endsWith("_supported")) {
+					answers[id] = { type: "noul", noul: overrides.support ?? 0.9 };
+				} else if (id.endsWith("_specific")) {
+					answers[id] = { type: "noul", noul: 0.85 };
+				} else if (id.endsWith("_actionable")) {
+					answers[id] = { type: "noul", noul: 0.8 };
+				} else {
+					answers[id] = { type: "noul", noul: 0.5 };
+				}
+			}
+			return {
+				api: "typesafe",
+				provider: "typesafe",
+				model: "jev-1.14.0",
+				answers,
+				usage: { input: 100, output: 20, totalTokens: 120, cost: { total: 0.001 } },
+			};
+		},
 	};
 	return {
 		available: true,
-		primary: { provider: "judge-provider", id: "judge-model", api: "test", baseUrl: "https://judge.example/v1" },
+		primary: { provider: "typesafe", id: "jev-1.14.0", api: "typesafe", baseUrl: "https://api.typesafe.ai" },
 		judge: {
 			withCandidate: async <T>(run: (judge: typeof candidateJudge, kind: string) => Promise<T>): Promise<T> => {
 				if (overrides.fail === true) throw new Error("judge failed");

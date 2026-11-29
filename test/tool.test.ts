@@ -39,8 +39,8 @@ test("degrades without calling the judge in headless mode", async () => {
 		assert.equal(result.ok, true);
 		assert.equal(probed, false);
 		assert.equal(ui.confirmCalls, 0);
-		assert.match(result.report, /NOT INDEPENDENTLY JUDGED/u);
-		assert.match(result.report, /interactive consent is unavailable/u);
+		assert.match(result.report, /TypeSafe Jev:\*\* reduced mode/u);
+		assert.match(result.report, /interactive consent is unavailable in this host mode/u);
 	});
 });
 
@@ -60,7 +60,7 @@ test("degrades when consent is declined", async () => {
 		assert.equal(judged, true);
 		assert.equal(ui.confirmCalls, 1);
 		assert.match(result.report, /consent declined/u);
-		assert.match(result.report, /NOT INDEPENDENTLY JUDGED/u);
+		assert.match(result.report, /TypeSafe Jev:\*\* reduced mode/u);
 	});
 });
 
@@ -70,9 +70,9 @@ test("reports the actual backend after affirmative consent", async () => {
 		const result = await rankCandidates(structuredClone(baseInput()), ctx, undefined, options());
 		assert.equal(result.ok, true);
 		assert.equal(ui.confirmCalls, 1);
-		assert.match(result.report, /Independent judgement used/u);
-		assert.match(result.report, /judge-provider/u);
-		assert.match(result.report, /Generic-advice probability/u);
+		assert.match(result.report, /TypeSafe Jev triage used/u);
+		assert.match(result.report, /typesafe/u);
+		assert.match(result.report, /Generic advice/u);
 		assert.match(result.report, /Not included in OMP session totals/u);
 		const judge = result.details.judge;
 		assert.equal(typeof judge, "object");
@@ -92,7 +92,7 @@ test("degrades when the judge fails", async () => {
 			options(fakeProbe(["c1"], { fail: true })),
 		);
 		assert.equal(result.ok, true);
-		assert.match(result.report, /NOT INDEPENDENTLY JUDGED — independent judge request failed/u);
+		assert.match(result.report, /TypeSafe Jev triage failed \(judge failed\)/u);
 	});
 });
 
@@ -133,7 +133,7 @@ test("rejects oversize judge evidence before consent", async () => {
 		const { ctx, ui } = fakeContext({ cwd, confirmResult: true });
 		const big = "x".repeat(800);
 		const input: GenieInput = baseInput({
-			candidates: Array.from({ length: 5 }, (_, index) =>
+			candidates: Array.from({ length: 8 }, (_, index) =>
 				baseCandidate({
 					id: `c${index + 1}`,
 					title: `Candidate ${index + 1}`,
@@ -154,10 +154,10 @@ test("rejects oversize judge evidence before consent", async () => {
 			structuredClone(input),
 			ctx,
 			undefined,
-			options(fakeProbe(["c1", "c2", "c3", "c4", "c5"])),
+			options(fakeProbe(["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"])),
 		);
 		assert.equal(result.ok, false);
-		assert.match(result.report, /sanitised judge evidence is .* limit is 16384/u);
+		assert.match(result.report, /sanitised Jev batch is .* limit is 32768/u);
 		assert.equal(ui.confirmCalls, 0);
 	});
 });
@@ -167,7 +167,7 @@ test("rejects a judge answer from the active model", async () => {
 		const { ctx } = fakeContext({
 			cwd,
 			confirmResult: true,
-			model: { provider: "judge-provider", id: "judge-model" },
+			model: { provider: "typesafe", id: "jev-1.14.0" },
 		});
 		const result = await rankCandidates(
 			structuredClone(baseInput()),
@@ -191,7 +191,7 @@ test("rejects subagents and handles zero candidates", async () => {
 		const empty = baseInput({ candidates: [] });
 		const emptyResult = await rankCandidates(structuredClone(empty), main.ctx, undefined, options());
 		assert.equal(emptyResult.ok, true);
-		assert.match(emptyResult.report, /No evidence-backed candidates/u);
+		assert.match(emptyResult.report, /No evidence-backed observations/u);
 		assert.equal(main.ui.confirmCalls, 0);
 	});
 });
@@ -211,8 +211,8 @@ test("discloses an untested OMP version and the configured fallback candidates",
 			versionWarning: "UNTESTED OMP VERSION 19.3.0; the judge adapter is validated only on 19.2.1",
 			fallbacks: [
 				{
-					provider: "judge-provider",
-					id: "judge-model",
+					provider: "typesafe",
+					id: "jev-1.14.0",
 					api: "test",
 					baseUrl: "https://judge.example/v1",
 				},
@@ -235,6 +235,6 @@ test("discloses an untested OMP version and the configured fallback candidates",
 		assert.match(ui.confirmMessage ?? "", /fallback-provider\/fallback-model/u);
 		assert.match(ui.confirmMessage ?? "", /fallback\.example/u);
 		assert.doesNotMatch(ui.confirmMessage ?? "", /key=secret/u);
-		assert.match(result.report, /Judge compatibility:\*\* UNTESTED OMP VERSION 19\.3\.0/u);
+		assert.match(result.report, /Jev compatibility:\*\* UNTESTED OMP VERSION 19\.3\.0/u);
 	});
 });

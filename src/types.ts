@@ -139,10 +139,18 @@ export interface JudgeImpactAnswer {
 	confidence: number;
 }
 
-export interface JudgeCandidateAnswers {
-	generic: number;
+export interface JevObservationAnswers {
+	/** Probability the observation is materially specific to this project. */
+	specific: number;
+	/** Probability the quoted evidence supports the claim. */
 	support: number;
-	impact: JudgeImpactAnswer;
+	/** Probability the recommendation is generic advice. */
+	generic: number;
+	/** Probability a maintainer can act within one session. */
+	actionable: number;
+	/** Probability-weighted severity from the choice answer, 0 (low) to 1 (critical). */
+	severity: number;
+	severityChoice?: string;
 }
 
 export interface JudgeUsage {
@@ -155,23 +163,30 @@ export interface JudgeUsage {
 export interface JudgeOutcome {
 	status: "judged" | "degraded";
 	reason?: string;
+	route?: "jev" | "reduced";
 	api?: string;
 	provider?: string;
 	model?: string;
 	kind?: "native" | "prompted" | "unknown";
 	usage?: JudgeUsage;
-	byCandidate?: JudgeCandidateAnswers[];
+	byObservation?: Map<string, JevObservationAnswers>;
+	duplicateClusters?: string[][];
 	answerIds?: string[];
 	validation?: "all_answer_ids_present";
+	requests?: number;
+	evalConsent?: boolean;
 	untestedVersion?: boolean;
 	versionWarning?: string;
 }
 
 export interface ScoreBreakdown {
-	impact: number;
-	alignment: number;
+	/** Jev components, absent in reduced mode. */
+	jevSpecificity?: number;
+	jevSupport?: number;
+	jevActionable?: number;
+	jevSeverity?: number;
 	evidence: number;
-	feasibility: number;
+	mainModel: number;
 	total: number;
 }
 
@@ -185,7 +200,9 @@ export interface CandidateEvaluation {
 	genericCapBasis?: "independent" | "self_assessment";
 	classification: Classification;
 	nextPrompt: string;
-	judge?: JudgeCandidateAnswers;
+	jev?: JevObservationAnswers;
+	duplicateOf?: string;
+	duplicates?: string[];
 }
 
 export interface StoredRecommendation {

@@ -41,15 +41,27 @@ tools are unavailable.
 
 ## How the heuristic score is computed
 
-Component inputs are 1–5. Evidence strength is computed from citation checks, not supplied by the
-model.
+Two modes exist. In **Jev mode**, TypeSafe Jev triages every observation and supplies most of the
+ranking; in **reduced mode** (no consent, no UI, no key, capability failure, missing answer id, or
+same-model-family answer) the report says so and ranks on checked evidence and the main model.
 
-| Component | Weight | Normalisation |
+Jev mode, provisional weights (tuned on development fixtures only, never calibrated):
+
+| Component | Weight | Source |
 | --- | ---: | --- |
-| Impact | 30 | `(impact - 1) / 4 * 30` |
-| Alignment | 30 | `(alignment - 1) / 4 * 30` |
-| Evidence strength | 25 | `(strength - 1) / 4 * 25` |
-| Feasibility | 15 | `(feasibility - 1) / 4 * 15` |
+| Project-specific probability | 15 | Jev noul |
+| Quote-support probability | 15 | Jev noul |
+| Actionable-soon probability | 10 | Jev noul |
+| Severity | 15 | Jev choice, probability-weighted |
+| Evidence strength | 25 | Code, from citation checks |
+| Main model (impact/alignment/feasibility) | 20 | Main model, reduced weight |
+
+Reduced mode:
+
+| Component | Weight | Source |
+| --- | ---: | --- |
+| Evidence strength | 40 | Code, from citation checks |
+| Main model (impact/alignment/feasibility) | 60 | Main model |
 
 Evidence strength:
 
@@ -59,52 +71,55 @@ Evidence strength:
 - 2: one verified range without a quote;
 - 1: no verified file citation.
 
-Impact, alignment, and feasibility (75% combined) come from the main model; evidence strength (25%)
-is computed by code from citation checks. The label is always **Priority score (heuristic)**. It is
-not a probability or expected value.
-
-The independent judge does not supply any of those four components. It can only cap a generic item
-and downgrade evidence support; its impact rating is advisory/display-only and is not used in the
-total.
+The label is always **Priority score (heuristic)**. It is not a probability or expected value.
 
 ## Generic-advice control
 
-The independent judge is asked: "Would this recommendation apply to almost any repository, rather
-than being materially specific to this project?"
+Jev is asked: "Would this recommendation apply to almost any repository, rather than being
+materially specific to this project?"
 
-- Independent probability ≥ 0.65 caps the score at 40.
-- Without an independent judge, a self-assessed `genericRisk` ≥ 0.70 caps it at 40, labelled as a
-  self-assessment, never as independent.
+- Jev probability ≥ 0.65 caps the score at 40.
+- In reduced mode, a self-assessed `genericRisk` ≥ 0.70 caps it at 40, labelled as a self-assessment.
 
 A generic item is future work, not a project-specific priority.
+
+## Duplicate clustering
+
+One additional Jev choice pass asks, for each observation after the first, which earlier observation
+makes the same point. Code unions answers with choice probability ≥ 0.60 into clusters, keeps the
+highest-ranked member, and records the duplicates on that recommendation. No model output is used as
+a merge instruction.
 
 ## Classification
 
 Code applies this order:
 
 1. Valid `ownerDecision` and score ≥ 50 → **OWNER DECISION REQUIRED**.
-2. Score ≥ 70 and impact ≥ 4 → **MUST FIX / VERIFY NOW**.
+2. Score ≥ 70 and Jev severity ≥ 0.60 (or main-model impact ≥ 4 in reduced mode) → **MUST FIX /
+   VERIFY NOW**.
 3. Otherwise → **FUTURE WORK**.
 
 Difficulty alone never makes something an owner decision. Evidence status is separate:
 **VERIFIED**, **UNVERIFIED**, or **CONFLICTING / INSUFFICIENT**. Unverified items are always framed
 as something to verify, and their next prompt starts with the verification step.
 
-## Independent judge
+## TypeSafe Jev triage
 
-The judge is a secondary check, not a second ranker. It is requested only after affirmative
-interactive consent and only with the sanitised, bounded evidence payload. Its answers are shown
-with the actual returned provider/model/API. A missing answer id, missing attribution, capability
-failure, or same-model-family answer is **NOT INDEPENDENTLY JUDGED**, never a fabricated score.
+Jev is the primary ranker, not a secondary reviewer. It is requested only after affirmative
+interactive consent and only with the sanitised, bounded observation payload. Its answers are shown
+with the actual returned provider/model/API and usage. A missing answer id, missing attribution,
+capability failure, timeout, or same-model-family answer degrades the whole run to reduced mode; no
+partial or invented probabilities are used.
 
-On an OMP version other than 19.2.1, the judge is allowed only if the capability probe passes and
-the dialog/report say **UNTESTED OMP VERSION**.
+On an OMP version other than 19.2.1, Jev is allowed only if the capability probe passes and the
+dialog/report say **UNTESTED OMP VERSION**.
 
 ## Output discipline
 
-- At most three recommendations.
+- At most three recommendations after duplicate clustering.
 - No padding and no generic checklist.
 - Exact next prompt, ready to copy.
-- Separate the main-model self-confidence, independent judge answers, and the heuristic score.
+- Separate main-model self-confidence, Jev probabilities, and the heuristic score.
 - Never imply that agreement between models proves a finding.
-- Never present a heuristic score as calibrated or a judge probability as proof.
+- Never present the heuristic score or a Jev probability as calibrated for this project's decision
+  thresholds.

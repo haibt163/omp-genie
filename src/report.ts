@@ -67,22 +67,30 @@ function evidenceLines(evaluation: CandidateEvaluation): string[] {
 
 function judgeSection(evaluation: CandidateEvaluation, outcome: JudgeOutcome): string[] {
 	if (outcome.status !== "judged") {
-		return [`**Independent judge:** NOT INDEPENDENTLY JUDGED — ${clean(outcome.reason ?? "unavailable")}.`];
+		return [
+			`**TypeSafe Jev:** not used — ${clean(outcome.reason ?? "unavailable")}.`,
+			"Ranking in this report uses checked evidence and the main model only; it is labelled reduced.",
+		];
 	}
-	const answers = evaluation.judge;
+	const answers = evaluation.jev;
 	if (answers === undefined) {
-		return ["**Independent judge:** NOT INDEPENDENTLY JUDGED for this candidate — missing answers."];
+		return ["**TypeSafe Jev:** missing answers for this observation; it was ranked in reduced mode."];
 	}
 	const backend = `${clean(outcome.api ?? "unknown")} / ${clean(outcome.provider ?? "unknown")} / ${clean(outcome.model ?? "unknown")}`;
-	const kind = outcome.kind === "native" ? "native judgment API" : outcome.kind === "prompted" ? "prompted model; probabilities are not calibrated" : "unknown backend kind";
+	const kind = outcome.kind === "native" ? "native System One API" : outcome.kind === "prompted" ? "prompted model; probabilities are not calibrated" : "unknown backend kind";
 	const lines = [
-		`**Independent judge:** ${backend} — ${kind}.`,
-		`- Generic-advice probability: ${percent(answers.generic)} (cap applies at 65.0%).`,
-		`- Evidence-support probability: ${percent(answers.support)}.`,
-		`- Impact score: ${answers.impact.score.toFixed(2)}/4 (confidence ${answers.impact.confidence.toFixed(2)}). Advisory/display-only; it is not used in the heuristic total.`,
+		`**TypeSafe Jev:** ${backend} — ${kind}.`,
+		`- Project-specific: ${percent(answers.specific)}.`,
+		`- Quote support: ${percent(answers.support)}.`,
+		`- Generic advice: ${percent(answers.generic)} (cap applies at 65.0%).`,
+		`- Actionable soon: ${percent(answers.actionable)}.`,
+		`- Severity: ${clean(answers.severityChoice ?? "unknown")} (probability-weighted ${percent(answers.severity)}).`,
 	];
 	if (outcome.answerIds !== undefined) {
 		lines.push(`- Answer ids: ${outcome.answerIds.length} expected, all present and validated.`);
+	}
+	if (outcome.requests !== undefined) {
+		lines.push(`- Requests: ${outcome.requests} batched call(s).`);
 	}
 	if (outcome.untestedVersion === true) {
 		lines.push(`- ${clean(outcome.versionWarning ?? "UNTESTED OMP VERSION")}. Capability checks passed.`);
@@ -103,11 +111,11 @@ function judgeSection(evaluation: CandidateEvaluation, outcome: JudgeOutcome): s
 function uncertainty(evaluation: CandidateEvaluation): string {
 	switch (evaluation.finalEvidenceStatus) {
 		case "VERIFIED":
-			return "Citations and quotes were checked locally. This does not prove the finding is correct or that the independent judge is calibrated.";
+			return "Citations and quotes were checked locally. This does not prove the finding is correct or that Jev's probabilities are calibrated for this project.";
 		case "UNVERIFIED":
-			return "No verified file citation supports this yet; treat it as a lead to investigate, not a confirmed problem.";
+			return "No verified file citation or Jev support confirms this yet; treat it as a lead to investigate, not a confirmed problem.";
 		case "CONFLICTING / INSUFFICIENT":
-			return "Citations failed, or the independent judge did not find support. Inspect the cited evidence before acting.";
+			return "Citations failed, or Jev did not find quote support. Inspect the cited evidence before acting.";
 	}
 }
 
@@ -126,10 +134,17 @@ function recommendationSection(
 	lines.push("");
 	lines.push("| Component | Input | Weighted |");
 	lines.push("| --- | ---: | ---: |");
-	lines.push(`| Impact | ${candidate.impact}/5 | ${evaluation.score.impact.toFixed(1)} |`);
-	lines.push(`| Alignment | ${candidate.alignment}/5 | ${evaluation.score.alignment.toFixed(1)} |`);
-	lines.push(`| Evidence strength | ${evaluation.evidenceStrength}/5 | ${evaluation.score.evidence.toFixed(1)} |`);
-	lines.push(`| Feasibility | ${candidate.feasibility}/5 | ${evaluation.score.feasibility.toFixed(1)} |`);
+	if (evaluation.jev === undefined) {
+		lines.push(`| Evidence strength | ${evaluation.evidenceStrength}/5 | ${evaluation.score.evidence.toFixed(1)} |`);
+		lines.push(`| Main model (impact/alignment/feasibility) | ${((candidate.impact + candidate.alignment + candidate.feasibility) / 3).toFixed(1)}/5 | ${evaluation.score.mainModel.toFixed(1)} |`);
+	} else {
+		lines.push(`| Jev project-specific | ${percent(evaluation.jev.specific)} | ${(evaluation.score.jevSpecificity ?? 0).toFixed(1)} |`);
+		lines.push(`| Jev quote support | ${percent(evaluation.jev.support)} | ${(evaluation.score.jevSupport ?? 0).toFixed(1)} |`);
+		lines.push(`| Jev actionable soon | ${percent(evaluation.jev.actionable)} | ${(evaluation.score.jevActionable ?? 0).toFixed(1)} |`);
+		lines.push(`| Jev severity | ${percent(evaluation.jev.severity)} | ${(evaluation.score.jevSeverity ?? 0).toFixed(1)} |`);
+		lines.push(`| Evidence strength | ${evaluation.evidenceStrength}/5 | ${evaluation.score.evidence.toFixed(1)} |`);
+		lines.push(`| Main model (impact/alignment/feasibility) | ${((candidate.impact + candidate.alignment + candidate.feasibility) / 3).toFixed(1)}/5 | ${evaluation.score.mainModel.toFixed(1)} |`);
+	}
 	lines.push("");
 	if (evaluation.genericCapApplied && evaluation.genericCapBasis !== undefined) {
 		const basis = evaluation.genericCapBasis === "independent"
@@ -205,21 +220,26 @@ export function formatReport(
 	lines.push("");
 	if (outcome.status === "judged") {
 		lines.push(
-			`**Independent judgement used:** ${clean(outcome.api ?? "unknown")} / ${clean(outcome.provider ?? "unknown")} / ${clean(outcome.model ?? "unknown")}.`,
+			`**TypeSafe Jev triage used:** ${clean(outcome.api ?? "unknown")} / ${clean(outcome.provider ?? "unknown")} / ${clean(outcome.model ?? "unknown")}; ${outcome.requests ?? 0} batched request(s).`,
 		);
 		if (outcome.untestedVersion === true) {
 			lines.push(
-				`**Judge compatibility:** ${clean(outcome.versionWarning ?? "UNTESTED OMP VERSION")}. Capability checks passed; the adapter is not validated on this version.`,
+				`**Jev compatibility:** ${clean(outcome.versionWarning ?? "UNTESTED OMP VERSION")}. Capability checks passed; the adapter is not validated on this version.`,
+			);
+		}
+		if (outcome.evalConsent === true) {
+			lines.push(
+				"**Consent:** harness-only eval consent (`GENIE_EVAL_CONSENT=1` in a marked temporary fixture copy). The product's interactive consent dialog was not used for this run.",
 			);
 		}
 	} else if (evaluations.length === 0) {
-		lines.push("**Independent judgement:** not requested — no candidates to judge.");
+		lines.push("**TypeSafe Jev:** not requested — no observations to triage.");
 	} else {
-		lines.push(`**Independent judgement:** NOT INDEPENDENTLY JUDGED — ${clean(outcome.reason ?? "unavailable")}.`);
+		lines.push(`**TypeSafe Jev:** reduced mode — ${clean(outcome.reason ?? "unavailable")}.`);
 	}
 	lines.push("");
 	if (evaluations.length === 0) {
-		lines.push("No evidence-backed candidates met the bar. No generic checklist was generated.");
+		lines.push("No evidence-backed observations met the bar. No generic checklist was generated.");
 		lines.push("");
 	} else {
 		const top = evaluations.slice(0, 3);

@@ -37,12 +37,12 @@ test("rejects missing and duplicate lenses", () => {
 
 test("rejects too many candidates and bad focus", () => {
 	const tooMany = structuredClone(baseInput());
-	tooMany.candidates = Array.from({ length: 6 }, (_, index) =>
+	tooMany.candidates = Array.from({ length: 26 }, (_, index) =>
 		baseCandidate({ id: `c${index + 1}` }),
 	);
 	const result = parseGenieInput(tooMany);
 	assert.equal(result.ok, false);
-	if (!result.ok) assert.ok(result.errors.includes("candidates: must contain at most 5 items"));
+	if (!result.ok) assert.ok(result.errors.includes("candidates: must contain at most 25 items"));
 
 	const badFocus = structuredClone(baseInput());
 	badFocus.focus = "nonsense" as never;

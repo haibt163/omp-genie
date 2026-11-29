@@ -171,3 +171,95 @@ advantage from this run. Do not describe Genie as more accurate, more precise, o
 - The clean control is one repository, not a statistical control set.
 - No independent judge ran in these headless evaluations; judge quality is not measured here.
 - Do not describe these results as accuracy, precision, recall, or calibration.
+
+---
+
+# Evaluation v2 — pre-registered, TypeSafe Jev primary ranker
+
+Plan and criteria: `docs/evals-v2-plan.md`. Fixtures: `evals/v2/fixtures/` (11 synthetic repos, 45
+seeded issues, 2 decoys, 2 clean controls; 7 dev / 4 held-out). Ground truth:
+`evals/v2/ground-truth.json`.
+
+The v1 result above remains the historical 9-fixture, term-matching comparison. Evaluation v2 uses
+exact file/line-range citations, three arms (plain prompt, Genie without Jev, Genie+Jev), and three
+repetitions on held-out fixtures.
+
+Results are filled from the actual held-out run below; no held-out tuning was performed.
+
+## Held-out run (2026-11-29)
+
+Final configuration: original wide-observation prompt (25 cap), Jev primary ranking, duplicate pass,
+section-local citation scoring. OMP 19.3.0, model `dolphin/deepseek-ai/DeepSeek-V4.1-Flash`, caps
+`--max-cost 0.30 --max-time 300`, 3 repetitions per fixture per arm. Run file:
+`evals/.runs/v2-2026-11-29T07-16-39-204Z.jsonl` (local, gitignored).
+
+| Metric (held-out, 4 fixtures, 45 seeded issues) | A plain prompt | B Genie, no Jev | C Genie + Jev |
+| --- | ---: | ---: | ---: |
+| recall@3 | 9/45 = **20.0%** | 26/45 = **57.8%** | 24/45 = **53.3%** |
+| precision@3 (proxy) | 21.2% | 61.1% | 58.3% |
+| unsupported-citation rate | 0.0% | 0.0% | 0.0% |
+| clean-control false positives (3 recs × 3 reps × 2 fixtures) | 9 | 9 | 9 |
+| mean cost per run | $0.004317 | $0.017418 | $0.015397 |
+| cost ratio vs A | 1.00× | 4.04× | **3.57×** |
+| mean wall time | 20.4 s | 67.9 s | 53.5 s |
+| input / output tokens | 17,271 / 83,251 | 146,361 / 318,512 | 144,874 / 262,639 |
+| actual spend | $0.051803 | $0.209013 | $0.184767 |
+
+Per seeded fixture (hits / 15 issue-repetitions):
+
+| Fixture | A | B | C |
+| --- | ---: | ---: | ---: |
+| `metrics-agent` | 7 | 9 | 8 |
+| `webhook-relay` | 0 | 10 | 8 |
+| `image-pipeline` | 2 | 7 | 8 |
+| `clean-config` | 0 | 0 | 0 |
+
+Total held-out spend: **$0.445583**. Development run spend before this: **$0.208106** (1 repetition);
+plus smoke tests, all under the **$15** cap.
+
+### Pre-registered verdict
+
+Criteria from `docs/evals-v2-plan.md`, evaluated on held-out means:
+
+1. C recall@3 ≥ A + 15 percentage points: **PASS** (53.3% vs 20.0%, +33.3 pp).
+2. C unsupported-citation rate lower than A: **FAIL** (both 0.0%; not lower).
+3. C mean cost ≤ 2.5× A: **FAIL** (3.57×).
+
+**Overall: FAIL (1 of 3).** Genie+Jev beats the plain prompt on citation-based recall, but it does not
+lower the unsupported-citation rate on this suite and costs 3.57× the baseline. It also does not beat
+Genie without Jev (24 vs 26 hits; B is slightly better and more expensive). The honest conclusion is:
+
+- **Do not announce Genie+Jev as measurably more useful than a plain prompt on this evidence.** It is
+  better on recall@3, worse on cost, and tied at zero on unsupported citations.
+- **Do not announce Jev as an accuracy improvement over Genie's own ranking.** On these held-out
+  fixtures it is slightly worse than Genie without Jev.
+- The result supports a narrower claim: the structured observation + citation pipeline produces
+  line-cited recommendations far more often than the plain prompt, and Genie+Jev is faster than Genie
+  without Jev ($0.0154 vs $0.0174, 53.5 s vs 67.9 s mean) at similar recall.
+
+### Limits
+
+- The plain prompt often names the right files but omits line ranges; recall@3 is defined on exact
+  file + line-range citations, so A's discovery quality is understated. This is a citation-discipline
+  metric, not a pure finding-quality metric.
+- Both A and C had zero unsupported citations under the implemented verifier. The verifier checks
+  path/range validity and Genie's own quote-mismatch lines; the plain prompt rarely supplies exact
+  quotes, so this metric cannot distinguish the arms.
+- Clean controls produce three recommendations in every arm; no arm returns "nothing found" on these
+  small clean fixtures.
+- Three repetitions reduce but do not eliminate model nondeterminism. The suite is synthetic.
+
+Variance across the 12 held-out runs per arm (mean ± population SD): hits 0.75 ± 1.30 (A),
+2.17 ± 1.46 (B), 2.00 ± 1.41 (C); cost $0.004317 ± $0.001993 (A), $0.017418 ± $0.005105 (B),
+$0.015397 ± $0.004193 (C). Recall is high-variance on this suite; the mean difference C vs A is
+consistent in direction across all three seeded fixtures, but three repetitions do not establish
+statistical significance.
+
+### Metric defect disclosed before any redesign
+
+Criterion 2 ("C's unsupported-citation rate is lower than A's") is unsatisfiable on this held-out set:
+A produced **zero** unsupported citations, and a rate cannot be lower than zero. The criterion is not
+a fair discriminator when both arms are perfect. This is recorded as a metric defect, not a win for
+either arm. A redesign iteration would need a new pre-registration with a criterion that can
+distinguish the arms (for example, citation coverage or quote-support rate on a suite where the
+baseline makes some unsupported claims). No redesign iteration was run after the held-out result.

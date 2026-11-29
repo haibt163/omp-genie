@@ -8,6 +8,7 @@ import type {
 import { FOCUS_AREAS, type StoredReport } from "./types.ts";
 import { sanitizeText } from "./sanitize.ts";
 import { rankCandidates } from "./tool.ts";
+import { runDoctor } from "./doctor.ts";
 import {
 	GENIE_TOOL,
 	activeToolsForMode,
@@ -96,7 +97,7 @@ export default function genieExtension(pi: ExtensionAPI): void {
 		name: GENIE_TOOL,
 		label: "Genie Rank",
 		description:
-			"Validate, score, classify, and optionally independently review Genie candidates. Call exactly once with the project goals, all nine lens results, and 0-5 evidence-backed candidates. Returns the final top-three report and exact next prompts.",
+			"Validate, locally check citations, triage with TypeSafe Jev, and rank up to 25 raw observations. Call exactly once with the project goals, all nine lens results, and 0-25 evidence-backed observations. Returns the top-three report and exact next prompts.",
 		parameters: z.object({
 			projectGoals: z.string(),
 			focus: z.string(),
@@ -108,7 +109,7 @@ export default function genieExtension(pi: ExtensionAPI): void {
 					note: z.string().optional(),
 				}),
 			),
-			candidates: z.array(candidateSchema),
+			observations: z.array(candidateSchema).max(25),
 		}),
 		approval: "read",
 		defaultInactive: true,
@@ -116,9 +117,25 @@ export default function genieExtension(pi: ExtensionAPI): void {
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			try {
 				const sessionId = ctx.sessionManager.getSessionId();
-				const result = await rankCandidates(params, ctx, signal, {
-					version: pi.pi.VERSION,
-				});
+				const typed = params as {
+					projectGoals: string;
+					focus: string;
+					assumptions: string;
+					lenses: unknown[];
+					observations: unknown[];
+				};
+				const result = await rankCandidates(
+					{
+						projectGoals: typed.projectGoals,
+						focus: typed.focus,
+						assumptions: typed.assumptions,
+						lenses: typed.lenses,
+						candidates: typed.observations,
+					},
+					ctx,
+					signal,
+					{ version: pi.pi.VERSION },
+				);
 				if (result.stored !== undefined) {
 					lastBySession.set(sessionId, result.stored);
 				}
@@ -161,6 +178,22 @@ export default function genieExtension(pi: ExtensionAPI): void {
 		handler: async (args, ctx) => {
 			if (ctx.agent.kind !== "main") {
 				ctx.ui.notify("OMP Genie runs only in the main session.", "warning");
+				return;
+			}
+			if (args.trim().toLowerCase() === "doctor") {
+				await ctx.waitForIdle();
+				const result = await runDoctor(ctx, pi.pi.VERSION, undefined);
+				try {
+					pi.sendMessage({
+						customType: "genie-doctor",
+						content: result.report,
+						display: true,
+						attribution: "agent",
+						excludeFromContext: true,
+					});
+				} catch {
+					ctx.ui.notify(result.report, result.ok ? "info" : "warning");
+				}
 				return;
 			}
 			const parsed = parseGenieArgs(args);
