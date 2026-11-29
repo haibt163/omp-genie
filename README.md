@@ -7,8 +7,8 @@ User-invoked, evidence-grounded opportunity discovery and prioritisation for
 
 Genie reads the project, sweeps nine diagnostic lenses, emits up to 25 evidence-backed observations,
 checks the citations locally, triages every observation with **TypeSafe Jev** (after consent), ranks
-the survivors in code, clusters duplicates, and returns the top three with an exact next prompt for
-each.
+the survivors in code, clusters duplicates, applies a calibrated-abstention gate, and returns up to
+three with an exact next prompt for each.
 
 Default `/genie` is **static-only at the OMP tool level**: it activates only `read`, `grep`, `glob`,
 and its own ranking tool. It cannot run shell commands, project scripts, tests, builds, package
@@ -155,8 +155,11 @@ Static-only has a real evidence cost: git history, issue/PR metadata, tests, bui
 behaviour are unavailable. Genie marks those lenses `not_inspected` and frames dependent findings as
 UNVERIFIED. It does not pretend to have run them.
 
-If the project is clean, Genie returns fewer than three recommendations or none. It does not pad with
-generic advice.
+In Jev mode, if no candidate clears the calibrated bar, Genie returns fewer than three
+recommendations or none; it does not pad with generic advice. Reduced mode has no probabilities and
+keeps the labelled evidence/main-model ranking. A "clean" synthetic control still produced real
+future-work suggestions in v3, so treat "fewer than three" as a product discipline, not proof of
+accuracy.
 
 ## What Genie does and does not do
 
@@ -275,6 +278,13 @@ packages. It is not a Claude Code extension and makes no Claude compatibility cl
   contained real defects and the decoys overlapped seeded issues, so the v2 clean-control and
   precision rows are **not usable**. Exact recall and cost remain. See
   [docs/evals-v2-audit.md](docs/evals-v2-audit.md) and [docs/evals.md](docs/evals.md).
+- **The v3 citation-instructed baseline wins.** On the v3 held-out synthetic suite, a plain prompt
+  that asked for file and line citations (A+) scored **93.3%** exact recall@3 at **$0.003809/run**;
+  Genie+Jev scored **64.4%** at **$0.015930**, and Genie without Jev **51.1%** at **$0.018282**.
+  Jev passed its own pre-registered criteria versus Genie without Jev (clean-control padding 9 → 1,
+  recall +13.3 pp, cost under $0.03, citations no worse), but the full pipeline is **not** a measured
+  discovery improvement over a citation-instructed prompt. Do not announce it as one. See
+  [docs/evals.md](docs/evals.md).
 - **Platform testing.** Deterministic CI runs on Windows, macOS, and Linux. Full extension runtime was
   exercised on Windows only.
 

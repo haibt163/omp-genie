@@ -11,5 +11,8 @@ requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Synthetic fixture" }]
 
+[project.scripts]
+wordcount = "wordcount:cli"
+
 [tool.setuptools]
 py-modules = ["wordcount"]

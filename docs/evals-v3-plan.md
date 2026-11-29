@@ -176,3 +176,23 @@ Measured v2 actuals per run: A **$0.004317**, B **$0.017418**, C **$0.015397**.
 
 Hard aggregate cap: **$15.00**. The harness prints the measured-actual table and aborts if the
 projection exceeds the cap. Reported spend is the sum of actual usage, not the cap.
+
+## Result (held-out, 2026-11-29)
+
+Executed after the dev-only threshold selection. Valid combined run: seeded rows from
+`evals/.runs/v3-2026-11-29T08-32-03-929Z.jsonl` plus corrected clean-control rows from
+`evals/.runs/v3-2026-11-29T09-01-34-833Z.jsonl`.
+
+| Criterion | Result |
+| --- | --- |
+| a. C' cuts clean-control padding + decoy false positives by ≥ 50% vs B | **PASS**: 9 → 1 (88.9% cut); decoy false positives 0 both. |
+| b. C' exact recall@3 within 5 pp of B | **PASS**: 64.4% vs 51.1% (+13.3 pp). |
+| c. C' mean cost ≤ $0.03/run | **PASS**: $0.015930. |
+| d. C' unsupported-citation rate no higher than B | **PASS**: 0.0% vs 0.0%. |
+
+**Overall: PASS (4/4) for C' versus B.** Jev earns a core role inside Genie under this comparison.
+
+The pre-registered exploratory arm A+ (plain prompt plus a citation requirement) scored **93.3%**
+exact recall at **$0.003809/run**, beating C' (64.4%, $0.015930) and B (51.1%, $0.018282). The
+structured pipeline's measured discovery advantage does not survive a citation-instructed plain
+prompt. The full tables, clean-control fixture defect, and limits are in `docs/evals.md`.

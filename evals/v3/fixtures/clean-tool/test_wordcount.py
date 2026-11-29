@@ -21,8 +21,17 @@ class CountWordsTest(unittest.TestCase):
     def test_ignores_punctuation(self) -> None:
         self.assertEqual(count_words("one, two; three!"), 3)
 
-    def test_keeps_apostrophes(self) -> None:
+    def test_keeps_ascii_apostrophes(self) -> None:
         self.assertEqual(count_words("don't stop"), 2)
+
+    def test_keeps_curly_apostrophes(self) -> None:
+        self.assertEqual(count_words("don’t stop"), 2)
+
+    def test_bare_quote_is_not_a_word(self) -> None:
+        self.assertEqual(count_words("''"), 0)
+
+    def test_unicode_letters(self) -> None:
+        self.assertEqual(count_words("naïve café"), 2)
 
     def test_empty_text(self) -> None:
         self.assertEqual(count_words(""), 0)
@@ -57,6 +66,19 @@ class CountWordsTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 1)
+
+    def test_cli_reports_invalid_utf8(self) -> None:
+        path = os.path.join(self.tmp, "invalid.txt")
+        with open(path, "wb") as handle:
+            handle.write(b"\xff\xfe")
+        result = subprocess.run(
+            [sys.executable, "wordcount.py", path],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("cannot read", result.stderr)
 
 
 if __name__ == "__main__":

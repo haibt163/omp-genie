@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 import sys
 
-WORD = re.compile(r"[\w']+", re.UNICODE)
+# A word is a run of Unicode letters/digits with optional internal ASCII or
+# curly apostrophes. A bare quote is not a word.
+WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*", re.UNICODE)
 
 
 def count_words(text: str) -> int:
@@ -19,13 +21,17 @@ def main(argv: list[str]) -> int:
     try:
         with open(argv[1], encoding="utf-8") as handle:
             text = handle.read()
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         print(f"cannot read {argv[1]}: {error}", file=sys.stderr)
         return 1
     print(count_words(text))
     return 0
 
 
+def cli() -> int:
+    return main(sys.argv)
+
+
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv))
+    raise SystemExit(cli())
 # TODO: support reading from stdin in a later version.

@@ -263,3 +263,141 @@ a fair discriminator when both arms are perfect. This is recorded as a metric de
 either arm. A redesign iteration would need a new pre-registration with a criterion that can
 distinguish the arms (for example, citation coverage or quote-support rate on a suite where the
 baseline makes some unsupported claims). No redesign iteration was run after the held-out result.
+
+---
+
+# Evaluation v3 — calibrated abstention
+
+Plan: `docs/evals-v3-plan.md`. Dev tuning: `docs/evals-v3-tuning.md`. v2 audit:
+`docs/evals-v2-audit.md`. Hindsight set: `docs/evals-v3-hindsight.md`.
+
+## Design
+
+- **Arms:** A+ (plain prompt plus "for each recommendation, cite the file and line range"), B
+  (`/genie` without Jev), C' (`/genie` with Jev, a real-defect question, verified context windows,
+  and calibrated abstention). A was the v2 baseline and is not re-run.
+- **Fixtures:** the three v2 seeded held-out fixtures plus a new clean control. The seeded fixtures
+  are no longer blind; they were used in v2 and inspected during the audit. `clean-config` was
+  excluded because it contained real defects.
+- **Model and caps:** `dolphin/deepseek-ai/DeepSeek-V4.1-Flash`, OMP 19.3.0, `--max-cost 0.30
+  --max-time 300`, three repetitions per fixture per arm.
+- **Gate:** Jev-mode candidates must clear real-defect ≥ 0.90, quote-support ≥ 0.30,
+  project-specific ≥ 0.50, generic ≤ 0.30, actionable-soon ≥ 0.50. Thresholds were selected on the
+  six dev fixtures only and committed before this run.
+
+## Held-out results
+
+Valid combined run: the seeded rows from `evals/.runs/v3-2026-11-29T08-32-03-929Z.jsonl` plus the
+corrected clean-control rows from `evals/.runs/v3-2026-11-29T09-01-34-833Z.jsonl`. The original
+clean-control rows are excluded; see the fixture-defect note below.
+
+| Metric (held-out, 3 seeded fixtures, 45 issue-repetitions) | A+ plain + citation | B Genie, no Jev | C' Genie + Jev, gated |
+| --- | ---: | ---: | ---: |
+| exact file + line recall@3 | **42/45 = 93.3%** | 23/45 = 51.1% | 29/45 = 64.4% |
+| file-only recall@3 | **44/45 = 97.8%** | 42/45 = 93.3% | 43/45 = 95.6% |
+| seeded precision@3 (proxy, lower bound) | 72.2% | 55.6% | **82.1%** |
+| unsupported citations | 0/141 = 0.0% | 0/106 = 0.0% | 0/80 = 0.0% |
+| clean-control recommendations (padding, 3 runs) | 9 | 9 | **1** |
+| decoy false positives (manual) | 0 | 0 | 0 |
+| runs with fewer than three recommendations | 0/12 | 0/12 | **3/12** |
+| runs with zero recommendations | 0/12 | 0/12 | **2/12** |
+| mean cost per run | **$0.003809** | $0.018282 | $0.015930 |
+| total cost, 12 runs | **$0.045711** | $0.219379 | $0.191159 |
+| mean wall time | **20.6 s** | 74.1 s | 64.3 s |
+| input / output tokens | 27,683 / 66,308 | 150,528 / 315,104 | 163,902 / 263,572 |
+
+Per seeded fixture (exact hits / 15 issue-repetitions):
+
+| Fixture | A+ | B | C' |
+| --- | ---: | ---: | ---: |
+| `metrics-agent` | 14 | 9 | 11 |
+| `webhook-relay` | **15** | 6 | 9 |
+| `image-pipeline` | 13 | 8 | 9 |
+
+Variance across 12 runs per arm (mean ± population SD): hits 3.50 ± 2.10 (A+), 1.92 ± 1.26 (B),
+2.42 ± 1.61 (C'); cost $0.003809 ± $0.002409 (A+), $0.018282 ± $0.008266 (B),
+$0.015930 ± $0.004346 (C').
+
+## Pre-registered verdict
+
+| Criterion | Result |
+| --- | --- |
+| a. C' cuts clean-control padding + decoy false positives by ≥ 50% vs B | **PASS**: 9 → 1 (88.9% cut); decoy false positives 0 for both. |
+| b. C' exact recall@3 within 5 pp of B | **PASS**: 64.4% vs 51.1% (+13.3 pp). |
+| c. C' mean cost ≤ $0.03/run | **PASS**: $0.015930. |
+| d. C' unsupported-citation rate no higher than B | **PASS**: 0.0% vs 0.0%. |
+
+**Overall: PASS (4/4) for C' versus B.** Jev earns a core role inside the structured pipeline under
+the pre-registered comparison to Genie without Jev.
+
+## The negative result that matters
+
+**A+ beats C' on every discovery metric and on cost.** A plain prompt that asks for file and line
+citations scored 93.3% exact recall at **$0.003809/run**; Genie+Jev scored 64.4% at
+**$0.015930/run**. A+ also beat C' on file-only recall (97.8% vs 95.6%) and wall time (20.6 s vs
+64.3 s). The v2 claim that the structured observation + citation pipeline produces line-cited
+recommendations far more often than a plain prompt was a **format confound**: once the plain prompt
+is asked for the same citation format, it produces more exact citations, faster and cheaper.
+
+This is a negative result for Genie's measured discovery advantage. The product's remaining value is
+the static-only safety boundary, code-checked citations, exact next prompts, consent-gated judge, and
+duplicate clustering. Those are product properties, not measured recommendation quality. Do not
+announce Genie as more accurate or more useful than a citation-instructed prompt.
+
+Jev did improve over B on exact recall (+13.3 pp), seeded precision proxy (82.1% vs 55.6%), and cost
+($0.015930 vs $0.018282), and it abstained on the clean control. That is a real result for the Jev
+hypothesis, but it does not make the full pipeline competitive with A+.
+
+## Clean-control fixture defect and rerun
+
+The first `clean-tool` version was not clean. The review found a real uncaught `UnicodeDecodeError`
+path and a tokenizer that counted a bare quote as a word and split curly contractions. The fixture was
+corrected (Unicode-aware tokenizer, explicit error path, console entry point, tests, CI install step)
+and the clean-control rows were re-run. The original clean rows are excluded from the table above and
+reported here for transparency:
+
+| First clean-tool run | A+ | B | C' |
+| --- | ---: | ---: | ---: |
+| recommendations, 3 runs | 9 | 9 | 1 |
+| mean cost | $0.006276 | $0.024821 | $0.019643 |
+
+The corrected fixture still has legitimate future-work gaps (streaming, installed-entrypoint test,
+PEP 639 metadata, `--help`, combining-mark tokenization). The clean-control reduction is therefore a
+**padding** result, not proof that C' rejects false defect claims: B's nine recommendations were
+mostly real quality/test/packaging suggestions, not invented defects, and C' returned one real
+installed-usage inconsistency. The decoy false-positive count is zero for every arm; the
+`Image.LANCZOS` citations are evidence that `resize` is unused, not claims that `LANCZOS` is wrong.
+
+No synthetic "clean" repository has survived contact with the model without a real improvement
+suggestion. Treat "clean control" here as "no seeded high-severity defect", not "zero findings".
+
+## Manual unmatched sample
+
+The plan asked for 15 blind-sampled unmatched recommendations. The seeded held-out population was
+only 12, so all 12 were sampled and adjudicated: **12/12 were real issues** (8 from B, 3 from C', 1
+from A+). Examples: `readBody` is undefined in `webhook-relay`, `npm start` never creates a server,
+and `image-pipeline` tests only `resize()`. The seeded precision proxy is a lower bound, not a
+precision estimate. The sample key was opened only after classification.
+
+## Spend
+
+| Item | Spend |
+| --- | ---: |
+| Dev tuning and probes | $0.169684 |
+| Held-out, valid combined rows | $0.456249 |
+| Held-out, invalid first clean-control rows | $0.152220 |
+| **Held-out total spent** | **$0.608469** |
+| Hindsight set | reported in `docs/evals-v3-hindsight.md` |
+
+All under the **$15** aggregate cap. Reported spend is actual usage, not the cap.
+
+## Limits
+
+- The seeded held-out fixtures were already used in v2 and inspected in the audit. v3 is a
+  replication on previously seen synthetic fixtures, not a fresh blind test.
+- One main model was available; no second stronger chat model exists in `omp models --json --kind all`
+  for this host. Generalisation across models is **UNVERIFIED**.
+- The clean control is a small synthetic Python project and still has real quality gaps.
+- The suite is synthetic and small; three repetitions reduce but do not eliminate nondeterminism.
+- A+ is a new arm; its prompt was not used in v2. It is the strongest measured baseline on this
+  suite.

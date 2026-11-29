@@ -121,5 +121,12 @@ found invalid: the clean fixture contained real defects and the decoys overlappe
 `docs/evals-v2-audit.md`.
 
 The v3 pipeline adds a real-defect question, verified context windows, and calibrated abstention.
-Its result is recorded in `docs/evals.md`. Jev is not announced as an accuracy improvement unless the
-v3 pre-registered criteria support it.
+On the pre-registered v3 held-out comparison to Genie without Jev, C' passed all four criteria:
+clean-control padding 9 → 1, exact recall 64.4% vs 51.1%, mean cost $0.015930 (≤ $0.03), and
+unsupported citations 0.0% vs 0.0%. Jev therefore earns a core role **inside Genie** under that
+comparison.
+
+It does not make Genie the best measured discovery tool. A plain prompt that asks for file and line
+citations scored 93.3% exact recall at $0.003809/run, beating C' (64.4%, $0.015930). Jev is not
+announced as an accuracy improvement over a citation-instructed prompt. Full tables:
+`docs/evals.md`.
