@@ -46,10 +46,10 @@ export const DUPLICATE_CHOICE_MIN_PROBABILITY = 0.6;
  * development fixtures only, and are not calibrated risk.
  */
 export const JEV_GATE: JevGateThresholds = {
-	minRealDefect: 0.55,
-	minSupport: 0.5,
+	minRealDefect: 0.9,
+	minSupport: 0.3,
 	minSpecific: 0.5,
-	maxGeneric: 0.45,
+	maxGeneric: 0.3,
 	minActionable: 0.5,
 };
 
