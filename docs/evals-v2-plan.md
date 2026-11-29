@@ -137,3 +137,7 @@ Final configuration, 3 repetitions per arm. Full tables and limits: `docs/evals.
 **Overall: FAIL (1 of 3).** C did not beat B on recall (24 vs 26 hits). The pre-registered rule says
 this is not evidence for "measurably more useful"; the repository reports it as a mixed/negative
 result and does not announce Jev as an accuracy improvement.
+
+Metric defect: criterion 2 is unsatisfiable when A's unsupported rate is 0.0%, as it was on this
+held-out set. A redesign would require a new pre-registration and a discriminating metric; no
+post-hoc reinterpretation is applied.

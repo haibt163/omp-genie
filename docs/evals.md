@@ -248,3 +248,18 @@ Genie without Jev (24 vs 26 hits; B is slightly better and more expensive). The 
 - Clean controls produce three recommendations in every arm; no arm returns "nothing found" on these
   small clean fixtures.
 - Three repetitions reduce but do not eliminate model nondeterminism. The suite is synthetic.
+
+Variance across the 12 held-out runs per arm (mean ± population SD): hits 0.75 ± 1.30 (A),
+2.17 ± 1.46 (B), 2.00 ± 1.41 (C); cost $0.004317 ± $0.001993 (A), $0.017418 ± $0.005105 (B),
+$0.015397 ± $0.004193 (C). Recall is high-variance on this suite; the mean difference C vs A is
+consistent in direction across all three seeded fixtures, but three repetitions do not establish
+statistical significance.
+
+### Metric defect disclosed before any redesign
+
+Criterion 2 ("C's unsupported-citation rate is lower than A's") is unsatisfiable on this held-out set:
+A produced **zero** unsupported citations, and a rate cannot be lower than zero. The criterion is not
+a fair discriminator when both arms are perfect. This is recorded as a metric defect, not a win for
+either arm. A redesign iteration would need a new pre-registration with a criterion that can
+distinguish the arms (for example, citation coverage or quote-support rate on a suite where the
+baseline makes some unsupported claims). No redesign iteration was run after the held-out result.
