@@ -14,7 +14,7 @@ import { isRecord } from "../src/guards.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const extensionPath = path.join(root, "src", "extension.ts");
-const groundTruthPath = path.join(root, "evals", "v3", "ground-truth.json");
+const defaultGroundTruthPath = path.join(root, "evals", "v3", "ground-truth.json");
 const runsDir = path.join(root, "evals", ".runs");
 const CAP_USD = 15;
 
@@ -37,11 +37,13 @@ interface Decoy {
 
 interface Fixture {
 	name: string;
-	split: "dev" | "heldout";
+	split: "dev" | "heldout" | "hindsight";
 	clean: boolean;
 	issueCount: number;
 	decoys: Decoy[];
 	groundTruth: Issue[];
+	/** Optional fixture root relative to the repository, used by the hindsight set. */
+	path?: string;
 }
 
 type ArmId = "A" | "A+" | "B" | "C'";
@@ -152,14 +154,15 @@ function envValue(name: string): string | undefined {
 	return value === undefined || value === "" ? undefined : value;
 }
 
-async function resolveFixturePath(name: string): Promise<string> {
-	const local = path.join(root, "evals", "v3", "fixtures", name);
+async function resolveFixturePath(fixture: Fixture): Promise<string> {
+	if (fixture.path !== undefined) return path.join(root, fixture.path);
+	const local = path.join(root, "evals", "v3", "fixtures", fixture.name);
 	try {
 		if ((await fs.stat(local)).isDirectory()) return local;
 	} catch {
 		// Reuse the v2 fixture when no v3 override exists.
 	}
-	return path.join(root, "evals", "v2", "fixtures", name);
+	return path.join(root, "evals", "v2", "fixtures", fixture.name);
 }
 
 function parseDecoys(raw: unknown): Decoy[] {
@@ -174,6 +177,7 @@ function parseDecoys(raw: unknown): Decoy[] {
 }
 
 async function loadFixtures(): Promise<Fixture[]> {
+	const groundTruthPath = envValue("GENIE_V3_GROUND_TRUTH") ?? defaultGroundTruthPath;
 	const raw = JSON.parse(await fs.readFile(groundTruthPath, "utf8")) as unknown;
 	if (!isRecord(raw) || !Array.isArray(raw.fixtures)) throw new Error("ground-truth.json is malformed");
 	const fixtures: Fixture[] = [];
@@ -181,10 +185,11 @@ async function loadFixtures(): Promise<Fixture[]> {
 		if (!isRecord(item)) continue;
 		fixtures.push({
 			name: String(item.name),
-			split: item.split === "heldout" ? "heldout" : "dev",
+			split: item.split === "heldout" ? "heldout" : item.split === "hindsight" ? "hindsight" : "dev",
 			clean: item.clean === true,
 			issueCount: typeof item.issueCount === "number" ? item.issueCount : 0,
 			decoys: parseDecoys(item.decoys),
+			...(typeof item.path === "string" ? { path: item.path } : {}),
 			groundTruth: Array.isArray(item.groundTruth)
 				? item.groundTruth.filter(isRecord).map(issue => ({
 						id: String(issue.id),
@@ -461,7 +466,7 @@ async function runArm(fixture: Fixture, arm: Arm, repetition: number): Promise<R
 	const cwd = await fs.mkdtemp(path.join(os.tmpdir(), `genie-v3-${fixture.name}-${arm.id.replace(/\W/gu, "")}-`));
 	const started = Date.now();
 	try {
-		await fs.cp(await resolveFixturePath(fixture.name), cwd, { recursive: true });
+		await fs.cp(await resolveFixturePath(fixture), cwd, { recursive: true });
 		if (arm.jev) {
 			await fs.mkdir(path.join(cwd, ".cache"), { recursive: true });
 			await fs.writeFile(path.join(cwd, ".cache", "genie-consent"), "");
