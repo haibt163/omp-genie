@@ -140,6 +140,8 @@ export interface JudgeImpactAnswer {
 }
 
 export interface JevObservationAnswers {
+	/** Probability the claimed defect or material risk is actually present. */
+	realDefect: number;
 	/** Probability the observation is materially specific to this project. */
 	specific: number;
 	/** Probability the quoted evidence supports the claim. */
@@ -151,6 +153,22 @@ export interface JevObservationAnswers {
 	/** Probability-weighted severity from the choice answer, 0 (low) to 1 (critical). */
 	severity: number;
 	severityChoice?: string;
+}
+
+/** Thresholds for showing a Jev-ranked observation. Tuned on dev fixtures only. */
+export interface JevGateThresholds {
+	minRealDefect: number;
+	minSupport: number;
+	minSpecific: number;
+	maxGeneric: number;
+	minActionable: number;
+}
+
+export interface JevGateDetails {
+	thresholds: JevGateThresholds;
+	cleared: number;
+	rejected: number;
+	abstained: boolean;
 }
 
 export interface JudgeUsage {
@@ -177,6 +195,7 @@ export interface JudgeOutcome {
 	evalConsent?: boolean;
 	untestedVersion?: boolean;
 	versionWarning?: string;
+	gate?: JevGateDetails;
 }
 
 export interface ScoreBreakdown {

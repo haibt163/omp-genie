@@ -3,8 +3,10 @@ import { test } from "node:test";
 import { baseCandidate } from "./helpers.ts";
 import {
 	applyGenericCap,
+	applyJevGate,
 	buildNextPrompt,
 	classify,
+	clearsJevGate,
 	computeScore,
 	evidenceStrength,
 	finalEvidenceStatus,
@@ -18,7 +20,15 @@ function summary(quoteCount: number, rangeCount: number, failedCount = 0): Evide
 }
 
 function jev(overrides: Partial<JevObservationAnswers> = {}): JevObservationAnswers {
-	return { specific: 0.85, support: 0.9, generic: 0.15, actionable: 0.8, severity: 0.66, ...overrides };
+	return {
+		realDefect: 0.9,
+		specific: 0.85,
+		support: 0.9,
+		generic: 0.15,
+		actionable: 0.8,
+		severity: 0.66,
+		...overrides,
+	};
 }
 
 test("maps citation counts to evidence strength", () => {
@@ -106,4 +116,30 @@ test("evaluates and sorts candidates with Jev answers", () => {
 	assert.equal(high.finalEvidenceStatus, "VERIFIED");
 	assert.equal(high.classification, "MUST FIX / VERIFY NOW");
 	assert.equal(sortEvaluations([low, high])[0]?.candidate.id, "high");
+});
+
+test("gates observations on every Jev probability", () => {
+	assert.equal(clearsJevGate(jev()), true);
+	assert.equal(clearsJevGate(undefined), true);
+	for (const patch of [
+		{ realDefect: 0.1 },
+		{ support: 0.1 },
+		{ specific: 0.1 },
+		{ generic: 0.9 },
+		{ actionable: 0.1 },
+	]) {
+		assert.equal(clearsJevGate(jev(patch)), false, JSON.stringify(patch));
+	}
+});
+
+test("keeps only candidates that clear the gate and preserves order", () => {
+	const pass = evaluateCandidate(baseCandidate({ id: "pass", title: "Pass" }), summary(1, 0), jev());
+	const fail = evaluateCandidate(
+		baseCandidate({ id: "fail", title: "Fail" }),
+		summary(1, 0),
+		jev({ realDefect: 0.1 }),
+	);
+	const result = applyJevGate([pass, fail]);
+	assert.deepEqual(result.kept.map(evaluation => evaluation.candidate.id), ["pass"]);
+	assert.deepEqual(result.rejected.map(evaluation => evaluation.candidate.id), ["fail"]);
 });

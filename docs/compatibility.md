@@ -6,13 +6,15 @@ Last updated: 2026-11-29. Core extension and Jev adapter are separate claims.
 
 | Check | Version | Evidence | Status |
 | --- | --- | --- | --- |
-| Deterministic suite (`npm run check`) | 19.2.1 on Windows | 59 tests, 58 pass, 1 symlink test skipped on this host | VERIFIED |
-| Remote CI matrix | 19.2.1 | CI badge on the repository: `ubuntu-latest`, `macos-latest`, `windows-latest`; 59 tests, 58 pass, 1 symlink test skipped | VERIFIED |
+| Deterministic suite (`npm run check`) | 19.2.1 on Windows | 63 tests, 62 pass, 1 symlink test skipped on this host | VERIFIED |
+| Remote CI matrix | 19.2.1 | CI badge on the repository: `ubuntu-latest`, `macos-latest`, `windows-latest`; 63 tests, 62 pass, 1 symlink test skipped | VERIFIED |
 | Extension loads headless | 19.2.1 | `omp --mode json -p "/genie" --no-session -e src/extension.ts` completed | VERIFIED |
 | Default static-only live run | 19.2.1 | `npm run safety:live`; no bash/eval/task call, marker file absent with `--auto-approve` | VERIFIED |
 | Jev capability probe | 19.2.1 and 19.3.0 | import/settings/resolve/methods/primary/shape all true; primary `typesafe/jev-1.14.0` | VERIFIED (probe only on 19.2.1) |
 | Real Jev request | 19.3.0 | `/genie doctor` on a marked temp fixture; `typesafe/jev-1.14.0`, native, 365 ms, all answer ids, usage/cost | **VERIFIED** (harness consent) |
 | Route probe | 19.3.0 | `scripts/judge-route-probe.ts`; native, 369 ms, 402 input / 71 output, $0.000016884 | **VERIFIED** |
+| v3 held-out evaluation | 19.3.0 | 36 valid runs (3 repetitions × 4 fixtures × 3 arms); C' passed 4/4 pre-registered criteria vs B; A+ beat C' on recall and cost | **VERIFIED** (synthetic suite) |
+| Second stronger chat model | 19.3.0 | `omp models --json --kind all` lists one chat model: `dolphin/deepseek-ai/DeepSeek-V4.1-Flash` | **NOT RUN** (no second model available) |
 | Interactive TUI consent dialog | 19.3.0 | Not completed live; deterministic tests use a fake UI | UNVERIFIED (live UI) |
 
 The capability probe is not a Jev request. The doctor and route probe are. They prove the network path

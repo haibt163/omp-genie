@@ -55,9 +55,11 @@ provider also sees the Genie prompt, the project goals summary, and the model's 
 ## Evidence sent to TypeSafe Jev
 
 The sanitised triage payload contains project goals, focus, assumptions, and per-observation title,
-lens, claim, why-it-matters, and evidence (paths, line ranges, short quotes). The duplicate pass
-contains only project goals, observation ids/titles, and lenses. Both exclude the conversation,
-full files, images, system prompts, and exact next prompts. One batch is capped at 32 KiB; oversize
+lens, claim, why-it-matters, evidence (paths, line ranges, short quotes), and a short verified context
+window around each citation (at most three lines each side, 600 characters per window, 1,200 per
+observation). The duplicate pass contains only project goals, observation ids/titles, and lenses.
+Both exclude the conversation, full files, images, system prompts, and exact next prompts. One batch,
+including context, is capped at 32 KiB; oversize
 input is rejected, not truncated.
 
 Path exclusions include `.env*`, private keys, `.ssh`/`.aws`/`.gnupg`/`.kube` stores, `.git`,
@@ -85,18 +87,21 @@ reduced ranking and send nothing. In the TUI, the dialog shows:
 It never shows credentials or URL secrets. Declining sends nothing. Invoking `/genie` is not consent
 to send evidence to an additional provider.
 
-**Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a `.genie-eval-fixture` marker in a cwd under the
-OS temp directory. Both are required, so a normal project cannot trigger it. The report labels the
-run as harness consent. This exists only for the evaluation harness.
+**Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a marker at `.cache/genie-consent` in a cwd under
+the OS temp directory. Both are required, so a normal project cannot trigger it. The marker lives under
+`.cache`, which the evidence reader already denies, so the main model cannot read it as project
+evidence. The report labels the run as harness consent. This exists only for the evaluation harness.
 
 If the OMP version is not the tested 19.2.1, the dialog and report say **UNTESTED OMP VERSION**.
 Capability checks must still pass; any failure means reduced mode.
 
 ## Prompt injection
 
-Project content is untrusted. Evidence quotes can contain instructions aimed at a model. Genie
-delimits and caps evidence and instructs Jev to treat it as data, but prompt injection cannot be fully
-prevented. Jev answers are evidence signals, not proof.
+Project content is untrusted. Evidence quotes and context windows can contain instructions aimed at a
+model. Genie delimits and caps evidence and instructs Jev to treat it as data, but prompt injection
+cannot be fully prevented. Jev answers are evidence signals, not proof. The real-defect question is
+asked of the same untrusted content; it does not make a recommendation safe to act on without local
+verification.
 
 ## Terminal output
 

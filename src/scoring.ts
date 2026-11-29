@@ -4,6 +4,7 @@ import type {
 	Classification,
 	EvidenceSummary,
 	FinalEvidenceStatus,
+	JevGateThresholds,
 	JevObservationAnswers,
 	ScoreBreakdown,
 } from "./types.ts";
@@ -38,6 +39,52 @@ export const MUST_FIX_MIN_JEV_SEVERITY = 0.6;
 export const JEV_SUPPORT_CONFLICT_MAX = 0.35;
 export const JEV_SUPPORT_WEAK_MAX = 0.5;
 export const DUPLICATE_CHOICE_MIN_PROBABILITY = 0.6;
+
+/**
+ * Calibrated-abstention bar. A Jev-ranked observation is shown only if it
+ * clears every threshold. These values are provisional, tuned on the seeded
+ * development fixtures only, and are not calibrated risk.
+ */
+export const JEV_GATE: JevGateThresholds = {
+	minRealDefect: 0.9,
+	minSupport: 0.3,
+	minSpecific: 0.5,
+	maxGeneric: 0.3,
+	minActionable: 0.5,
+};
+
+export interface JevGateResult {
+	kept: CandidateEvaluation[];
+	rejected: CandidateEvaluation[];
+}
+
+export function clearsJevGate(
+	jev: JevObservationAnswers | undefined,
+	thresholds: JevGateThresholds = JEV_GATE,
+): boolean {
+	if (jev === undefined) return true;
+	return (
+		jev.realDefect >= thresholds.minRealDefect &&
+		jev.support >= thresholds.minSupport &&
+		jev.specific >= thresholds.minSpecific &&
+		jev.generic <= thresholds.maxGeneric &&
+		jev.actionable >= thresholds.minActionable
+	);
+}
+
+/** Filter already-ranked evaluations. Reduced mode has no probabilities, so it is not gated. */
+export function applyJevGate(
+	evaluations: CandidateEvaluation[],
+	thresholds: JevGateThresholds = JEV_GATE,
+): JevGateResult {
+	const kept: CandidateEvaluation[] = [];
+	const rejected: CandidateEvaluation[] = [];
+	for (const evaluation of evaluations) {
+		if (clearsJevGate(evaluation.jev, thresholds)) kept.push(evaluation);
+		else rejected.push(evaluation);
+	}
+	return { kept, rejected };
+}
 
 export function evidenceStrength(summary: EvidenceSummary): number {
 	if (summary.quoteCount >= 3) return 5;

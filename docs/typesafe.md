@@ -102,14 +102,31 @@ interactive TUI run was not completed in this pass.
 
 - The main model sees project files through `read`/`grep`/`glob`, as in any OMP turn.
 - Jev sees only sanitised observations after consent: project goals, focus, assumptions, titles,
-  claims, why-it-matters text, file paths, line ranges, and short redacted quotes. It does not see the
+  claims, why-it-matters text, file paths, line ranges, short redacted quotes, and a small verified
+  context window around each citation (at most three lines each side). It does not see the
   conversation, full files, images, system prompts, or exact next prompts.
 - A separate duplicate pass sees only project goals, observation ids/titles, and lenses.
+- Jev answers six typed questions per observation: real defect, project-specific, quote support,
+  generic advice, actionable-soon, and severity. A candidate is admitted to the report only if it
+  clears the calibrated-abstention gate in `src/scoring.ts:JEV_GATE`; below-bar candidates are
+  omitted and the report can contain fewer than three or no recommendations.
 - No key, credential value, or endpoint secret is sent to Jev or shown in the report.
 
 ## Evaluation result
 
 The pre-registered v2 held-out run found Genie+Jev recall@3 53.3% vs the plain prompt's 20.0%, but
 failed the unsupported-citation (0% vs 0%) and cost (3.57×) criteria. It also did not beat Genie
-without Jev (57.8% recall at 4.04× baseline cost). Jev is load-bearing in the pipeline, but the
-evidence does not support announcing it as an accuracy improvement. Details: `docs/evals.md`.
+without Jev (57.8% recall at 4.04× baseline cost). The v2 clean-control and decoy rows were later
+found invalid: the clean fixture contained real defects and the decoys overlapped seeded issues. See
+`docs/evals-v2-audit.md`.
+
+The v3 pipeline adds a real-defect question, verified context windows, and calibrated abstention.
+On the pre-registered v3 held-out comparison to Genie without Jev, C' passed all four criteria:
+clean-control padding 9 → 1, exact recall 64.4% vs 51.1%, mean cost $0.015930 (≤ $0.03), and
+unsupported citations 0.0% vs 0.0%. Jev therefore earns a core role **inside Genie** under that
+comparison.
+
+It does not make Genie the best measured discovery tool. A plain prompt that asks for file and line
+citations scored 93.3% exact recall at $0.003809/run, beating C' (64.4%, $0.015930). Jev is not
+announced as an accuracy improvement over a citation-instructed prompt. Full tables:
+`docs/evals.md`.

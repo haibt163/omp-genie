@@ -83,6 +83,16 @@ materially specific to this project?"
 
 A generic item is future work, not a project-specific priority.
 
+## Calibrated abstention
+
+In Jev mode, a candidate is shown only if it clears every threshold in `src/scoring.ts:JEV_GATE`:
+the claimed defect must be real, quote-supported, project-specific, actionable soon, and not generic.
+The thresholds were tuned on the seeded development fixtures only and are not calibrated risk.
+
+Candidates below the bar are omitted. A run can return one, two, three, or zero recommendations. The
+extension does not pad to three and does not turn a below-bar observation into generic advice. Reduced
+mode has no probabilities, so it is not gated; it keeps the labelled evidence/main-model ranking.
+
 ## Duplicate clustering
 
 One additional Jev choice pass asks, for each observation after the first, which earlier observation

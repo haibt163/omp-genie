@@ -1,3 +1,4 @@
+import type { EvidenceWindow } from "./context.ts";
 import { isRecord } from "./guards.ts";
 import { redactDeep } from "./sanitize.ts";
 import type { JudgeModelInfo, JudgeProbe } from "./judge.ts";
@@ -6,6 +7,8 @@ import type { CandidateInput, GenieInput, JevObservationAnswers } from "./types.
 /** Observations per Jev request. Keeps each state small and each batch under the per-question context. */
 export const JEV_CHUNK_OBSERVATIONS = 8;
 export const JEV_TIMEOUT_MS = 30_000;
+/** One Jev state plus questions must stay well under TypeSafe's 64 KiB request limit. */
+export const JEV_STATE_LIMIT_BYTES = 32 * 1024;
 
 export interface JevTriageResult {
 	answers: Map<string, JevObservationAnswers>;
@@ -55,7 +58,10 @@ function evidenceFor(candidate: CandidateInput): Record<string, unknown>[] {
 	});
 }
 
-function observationFor(candidate: CandidateInput): Record<string, unknown> {
+function observationFor(
+	candidate: CandidateInput,
+	window: readonly EvidenceWindow[] | undefined,
+): Record<string, unknown> {
 	return {
 		id: candidate.id,
 		title: candidate.title,
@@ -63,18 +69,20 @@ function observationFor(candidate: CandidateInput): Record<string, unknown> {
 		claim: candidate.observed,
 		whyItMatters: candidate.whyItMatters,
 		evidence: evidenceFor(candidate),
+		context: window ?? [],
 	};
 }
 
 export function buildTriageState(
 	input: GenieInput,
 	observations: readonly CandidateInput[],
+	windows?: ReadonlyMap<string, EvidenceWindow[]>,
 ): Record<string, unknown> {
 	return redactDeep({
 		projectGoals: input.projectGoals,
 		focus: input.focus,
 		assumptions: input.assumptions,
-		observations: observations.map(observationFor),
+		observations: observations.map(observation => observationFor(observation, windows?.get(observation.id))),
 	}) as Record<string, unknown>;
 }
 
@@ -82,6 +90,14 @@ export function buildTriageQuestions(observations: readonly CandidateInput[]): R
 	const questions: Record<string, unknown> = {};
 	for (const observation of observations) {
 		const id = observation.id;
+		questions[`${id}_real_defect`] = {
+			type: "noul",
+			instructions: `Observation ${id} ("${observation.title}"): Based only on the quoted evidence and its surrounding context, is the claimed defect or material risk actually present in this project, rather than a stylistic preference, a harmless observation, or a generic improvement?`,
+			criteria: {
+				true: "The evidence shows a real defect or material risk in this project.",
+				false: "The evidence does not show a real defect; it is style, speculation, or generic advice.",
+			},
+		};
 		questions[`${id}_specific`] = {
 			type: "noul",
 			instructions: `Observation ${id} ("${observation.title}"): Is this observation materially specific to this project's files, goals, or constraints, rather than a generic recommendation?`,
@@ -342,6 +358,7 @@ export function probeJevShapes(): boolean {
 				answers[id] = { type: "noul", noul: 0.5 };
 			}
 		}
+		readProbability(answers, "shape_probe_real_defect");
 		readProbability(answers, "shape_probe_specific");
 		readProbability(answers, "shape_probe_supported");
 		readProbability(answers, "shape_probe_generic");
@@ -363,6 +380,7 @@ export async function runJevTriage(
 	probe: JudgeProbe,
 	input: GenieInput,
 	signal: AbortSignal | undefined,
+	windows?: ReadonlyMap<string, EvidenceWindow[]>,
 ): Promise<JevTriageResult> {
 	const observations = input.candidates;
 	if (observations.length === 0) {
@@ -388,9 +406,14 @@ export async function runJevTriage(
 	const answerIds: string[] = [];
 
 	for (const batch of chunk(observations, JEV_CHUNK_OBSERVATIONS)) {
+		const state = buildTriageState(input, batch, windows);
+		const stateBytes = Buffer.byteLength(JSON.stringify(state), "utf8");
+		if (stateBytes > JEV_STATE_LIMIT_BYTES) {
+			throw new Error(`state_too_large: one sanitised Jev batch is ${stateBytes} bytes; the limit is ${JEV_STATE_LIMIT_BYTES}`);
+		}
 		const { raw, kind: callKind } = await oneCall(
 			probe,
-			buildTriageState(input, batch),
+			state,
 			buildTriageQuestions(batch),
 			signal,
 		);
@@ -404,12 +427,14 @@ export async function runJevTriage(
 		if (!isRecord(raw.answers)) throw new Error("incomplete_judgment");
 		for (const observation of batch) {
 			const answersFor = raw.answers;
+			const realDefect = readProbability(answersFor, `${observation.id}_real_defect`);
 			const specific = readProbability(answersFor, `${observation.id}_specific`);
 			const support = readProbability(answersFor, `${observation.id}_supported`);
 			const generic = readProbability(answersFor, `${observation.id}_generic`);
 			const actionable = readProbability(answersFor, `${observation.id}_actionable`);
 			const severity = readSeverity(answersFor, `${observation.id}_severity`);
 			answers.set(observation.id, {
+				realDefect,
 				specific,
 				support,
 				generic,
@@ -418,6 +443,7 @@ export async function runJevTriage(
 				severityChoice: severity.choice,
 			});
 			answerIds.push(
+				`${observation.id}_real_defect`,
 				`${observation.id}_specific`,
 				`${observation.id}_supported`,
 				`${observation.id}_generic`,

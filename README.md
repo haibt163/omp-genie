@@ -7,8 +7,8 @@ User-invoked, evidence-grounded opportunity discovery and prioritisation for
 
 Genie reads the project, sweeps nine diagnostic lenses, emits up to 25 evidence-backed observations,
 checks the citations locally, triages every observation with **TypeSafe Jev** (after consent), ranks
-the survivors in code, clusters duplicates, and returns the top three with an exact next prompt for
-each.
+the survivors in code, clusters duplicates, applies a calibrated-abstention gate, and returns up to
+three with an exact next prompt for each.
 
 Default `/genie` is **static-only at the OMP tool level**: it activates only `read`, `grep`, `glob`,
 and its own ranking tool. It cannot run shell commands, project scripts, tests, builds, package
@@ -155,8 +155,11 @@ Static-only has a real evidence cost: git history, issue/PR metadata, tests, bui
 behaviour are unavailable. Genie marks those lenses `not_inspected` and frames dependent findings as
 UNVERIFIED. It does not pretend to have run them.
 
-If the project is clean, Genie returns fewer than three recommendations or none. It does not pad with
-generic advice.
+In Jev mode, if no candidate clears the calibrated bar, Genie returns fewer than three
+recommendations or none; it does not pad with generic advice. Reduced mode has no probabilities and
+keeps the labelled evidence/main-model ranking. A "clean" synthetic control still produced real
+future-work suggestions in v3, so treat "fewer than three" as a product discipline, not proof of
+accuracy.
 
 ## What Genie does and does not do
 
@@ -175,9 +178,11 @@ orchestration, or persistent recommendation caches.
 - **Main provider:** file contents and tool results the main model reads go to your configured main
   provider as in any ordinary OMP turn. Genie does not add a second copy.
 - **TypeSafe Jev:** Jev gets only sanitised observations: project goals, focus, assumptions, and
-  per-observation title, lens, claim, why-it-matters, paths, line ranges, and short quotes. The
-  duplicate pass gets only goals, ids/titles, and lenses. It does not get the conversation, full files,
-  images, system prompts, or exact next prompts. One batch is capped at **32 KiB** after sanitisation.
+  per-observation title, lens, claim, why-it-matters, paths, line ranges, short quotes, and a small
+  verified context window around each citation (at most three lines each side). The duplicate pass
+  gets only goals, ids/titles, and lenses. It does not get the conversation, full files, images,
+  system prompts, or exact next prompts. One batch is capped at **32 KiB** after sanitisation,
+  including context.
 - **Consent:** the Jev call happens only after an affirmative `ctx.ui.confirm` in the interactive TUI.
   Headless, RPC, ACP, and no-UI sessions send nothing and rank in labelled reduced mode. The dialog
   shows the primary provider/model/API and sanitised endpoint host, configured fallback candidates
@@ -211,6 +216,11 @@ if a reusable prompt or a judgment primitive is all you need, those projects may
 - Jev is the **primary ranker** (55 of 100 points): project-specificity, quote support, generic advice,
   actionable-soon, and severity. Checked evidence is 25; the main model keeps 20. See
   [docs/typesafe.md](docs/typesafe.md).
+- Jev also answers a **real-defect** question. A Jev-mode candidate is shown only if it clears every
+  calibrated-abstention threshold: real defect ≥ 0.90, quote support ≥ 0.30, project-specific ≥ 0.50,
+  generic ≤ 0.30, actionable-soon ≥ 0.50. Candidates below the bar are omitted; a run returns up to
+  three, or fewer, or nothing. It does not pad. Thresholds are provisional and tuned on dev fixtures
+  only, not calibrated risk.
 - If Jev is unavailable — no key, no UI/consent, timeout, missing answer id, missing attribution, or a
   same-model-family answer — the run falls back to a **labelled reduced ranking** on checked evidence
   and the main model. No probabilities, usage, or backend are invented.
@@ -264,7 +274,17 @@ packages. It is not a Claude Code extension and makes no Claude compatibility cl
   found Genie+Jev recall@3 **53.3%** vs the plain prompt's **20.0%**, but unsupported-citation rate
   **0% vs 0%** and cost **3.57×** the baseline. It failed 2 of the 3 pre-registered criteria. Genie
   without Jev scored slightly higher recall (57.8%) at higher cost. Genie+Jev is not announced as
-  measurably more useful; the result is mixed/negative. See [docs/evals.md](docs/evals.md).
+  measurably more useful; the result is mixed/negative. A later audit found the v2 clean control
+  contained real defects and the decoys overlapped seeded issues, so the v2 clean-control and
+  precision rows are **not usable**. Exact recall and cost remain. See
+  [docs/evals-v2-audit.md](docs/evals-v2-audit.md) and [docs/evals.md](docs/evals.md).
+- **The v3 citation-instructed baseline wins.** On the v3 held-out synthetic suite, a plain prompt
+  that asked for file and line citations (A+) scored **93.3%** exact recall@3 at **$0.003809/run**;
+  Genie+Jev scored **64.4%** at **$0.015930**, and Genie without Jev **51.1%** at **$0.018282**.
+  Jev passed its own pre-registered criteria versus Genie without Jev (clean-control padding 9 → 1,
+  recall +13.3 pp, cost under $0.03, citations no worse), but the full pipeline is **not** a measured
+  discovery improvement over a citation-instructed prompt. Do not announce it as one. See
+  [docs/evals.md](docs/evals.md).
 - **Platform testing.** Deterministic CI runs on Windows, macOS, and Linux. Full extension runtime was
   exercised on Windows only.
 
@@ -283,7 +303,12 @@ Opt-in live checks (model-backed; not CI):
 GENIE_SAFETY_EVAL=1 npm run safety:live   # marker fixture, no execution
 GENIE_LIVE_EVAL=1 npm run eval:live       # older 9-fixture Genie vs plain-prompt baseline
 GENIE_V2_EVAL=1 GENIE_V2_SPLIT=dev GENIE_V2_REPS=1 node --experimental-strip-types scripts/eval-v2.ts
+GENIE_V3_EVAL=1 GENIE_V3_SPLIT=heldout GENIE_V3_REPS=3 node --experimental-strip-types scripts/eval-v3.ts
 ```
+
+The v3 harness creates the eval-only consent marker under `.cache/genie-consent`, which the evidence
+reader denies. The hindsight run and public pins are documented in
+[`docs/evals-v3-hindsight.md`](docs/evals-v3-hindsight.md).
 
 PowerShell: set `$env:GENIE_SAFETY_EVAL = "1"` or `$env:GENIE_LIVE_EVAL = "1"` first. Live runs use
 `omp --auto-approve` on disposable temp copies, keep output outside the fixture, and are not part of
@@ -296,6 +321,10 @@ CI. The safety check proves the extension's tool restriction, not that a model i
 - [docs/verification.md](docs/verification.md) — historical Phase 0 plus hardening update
 - [docs/evals.md](docs/evals.md) — fixture suite and actual results
 - [docs/evals-v2-plan.md](docs/evals-v2-plan.md) — pre-registered v2 criteria and fixtures
+- [docs/evals-v2-audit.md](docs/evals-v2-audit.md) — clean-control and decoy audit
+- [docs/evals-v3-plan.md](docs/evals-v3-plan.md) — pre-registered v3 criteria
+- [docs/evals-v3-tuning.md](docs/evals-v3-tuning.md) — dev-only gate selection
+- [docs/evals-v3-hindsight.md](docs/evals-v3-hindsight.md) — public-repo hindsight set
 - [CONTRIBUTING.md](CONTRIBUTING.md) — contribution rules
 
 ## Licence

@@ -1,0 +1,211 @@
+{
+  "version": 3,
+  "kind": "hindsight",
+  "note": "Public repos pinned before three later maintainer fixes. Ground truth is the primary changed source file and first changed hunk of each fix. Snapshots are gitignored under evals/.runs/hindsight and must be fetched by the pinned SHAs.",
+  "fixtures": [
+    {
+      "name": "node-fetch",
+      "split": "hindsight",
+      "clean": false,
+      "issueCount": 3,
+      "decoys": [],
+      "path": "evals/.runs/hindsight/node-fetch",
+      "groundTruth": [
+        {
+          "id": "node-fetch-1c5ed6b9",
+          "path": "src/index.js",
+          "startLine": 110,
+          "endLine": 118,
+          "lens": "correctness",
+          "summary": "2022-06-09 fix: undefined reference to response.body when aborted (#1578) [fix 1c5ed6b9]"
+        },
+        {
+          "id": "node-fetch-e87b093f",
+          "path": "src/utils/is.js",
+          "startLine": 71,
+          "endLine": 87,
+          "lens": "security",
+          "summary": "2022-07-18 fix(Headers): don't forward secure headers on protocol change (#1599) [fix e87b093f]"
+        },
+        {
+          "id": "node-fetch-28802387",
+          "path": "src/utils/referrer.js",
+          "startLine": 119,
+          "endLine": 125,
+          "lens": "security",
+          "summary": "2022-07-31 fix: ReDoS referrer (#1611) [fix 28802387]"
+        }
+      ]
+    },
+    {
+      "name": "body-parser",
+      "split": "hindsight",
+      "clean": false,
+      "issueCount": 3,
+      "decoys": [],
+      "path": "evals/.runs/hindsight/body-parser",
+      "groundTruth": [
+        {
+          "id": "body-parser-f199e94b",
+          "path": "index.js",
+          "startLine": 91,
+          "endLine": 105,
+          "lens": "performance",
+          "summary": "2022-10-06 perf: remove unnecessary object clone [fix f199e94b]"
+        },
+        {
+          "id": "body-parser-368a93a6",
+          "path": "lib/types/json.js",
+          "startLine": 39,
+          "endLine": 47,
+          "lens": "correctness",
+          "summary": "2023-02-21 Fix strict json error message on Node.js 19+ [fix 368a93a6]"
+        },
+        {
+          "id": "body-parser-744a350d",
+          "path": "lib/types/urlencoded.js",
+          "startLine": 52,
+          "endLine": 57,
+          "lens": "correctness",
+          "summary": "2024-09-10 Fix defaulting to extended url parsing (#536) [fix 744a350d]"
+        }
+      ]
+    },
+    {
+      "name": "koa",
+      "split": "hindsight",
+      "clean": false,
+      "issueCount": 3,
+      "decoys": [],
+      "path": "evals/.runs/hindsight/koa",
+      "groundTruth": [
+        {
+          "id": "koa-435534aa",
+          "path": "lib/response.js",
+          "startLine": 266,
+          "endLine": 275,
+          "lens": "correctness",
+          "summary": "2024-03-15 fix: formatting redirect url on http(s) protocol url (#1804) [fix 435534aa]"
+        },
+        {
+          "id": "koa-185e701a",
+          "path": "lib/response.js",
+          "startLine": 266,
+          "endLine": 272,
+          "lens": "correctness",
+          "summary": "2024-03-21 fix: handle upper case protocol like HTTP or HTTPS (#1805) [fix 185e701a]"
+        },
+        {
+          "id": "koa-b89e19a2",
+          "path": "lib/application.js",
+          "startLine": 280,
+          "endLine": 286,
+          "lens": "correctness",
+          "summary": "2024-05-30 fix: improve body null check (#1814) [fix b89e19a2]"
+        }
+      ]
+    },
+    {
+      "name": "query-string",
+      "split": "hindsight",
+      "clean": false,
+      "issueCount": 3,
+      "decoys": [],
+      "path": "evals/.runs/hindsight/query-string",
+      "groundTruth": [
+        {
+          "id": "query-string-3b4c2959",
+          "path": "index.js",
+          "startLine": 246,
+          "endLine": 252,
+          "lens": "correctness",
+          "summary": "2020-04-12 Fix value being decoded twice with `arrayFormat` option set to `separator` (#243) [fix 3b4c2959]"
+        },
+        {
+          "id": "query-string-549d6777",
+          "path": "index.js",
+          "startLine": 361,
+          "endLine": 367,
+          "lens": "correctness",
+          "summary": "2020-06-11 Fix sorting existing query params in URL when `sort` option is false (#265) [fix 549d6777]"
+        },
+        {
+          "id": "query-string-16a7b8f3",
+          "path": "index.js",
+          "startLine": 455,
+          "endLine": 463,
+          "lens": "correctness",
+          "summary": "2022-12-12 Fix encoding of `fragmentIdentifier` (#355) [fix 16a7b8f3]"
+        }
+      ]
+    },
+    {
+      "name": "six",
+      "split": "hindsight",
+      "clean": false,
+      "issueCount": 3,
+      "decoys": [],
+      "path": "evals/.runs/hindsight/six",
+      "groundTruth": [
+        {
+          "id": "six-1988faf3",
+          "path": "six.py",
+          "startLine": 808,
+          "endLine": 840,
+          "lens": "correctness",
+          "summary": "2020-01-07 Fix wraps handing of missing attrs. (#251) [fix 1988faf3]"
+        },
+        {
+          "id": "six-48ffe3cd",
+          "path": "six.py",
+          "startLine": 259,
+          "endLine": 265,
+          "lens": "correctness",
+          "summary": "2020-01-08 Point _dummy_thread to _thread on Python 3.9. [fix 48ffe3cd]"
+        },
+        {
+          "id": "six-7783c9e9",
+          "path": "six.py",
+          "startLine": 263,
+          "endLine": 269,
+          "lens": "correctness",
+          "summary": "2021-11-21 Fix `UserDict` move in Python2 (#365) [fix 7783c9e9]"
+        }
+      ]
+    },
+    {
+      "name": "sqlx",
+      "split": "hindsight",
+      "clean": false,
+      "issueCount": 3,
+      "decoys": [],
+      "path": "evals/.runs/hindsight/sqlx",
+      "groundTruth": [
+        {
+          "id": "sqlx-53178141",
+          "path": "named.go",
+          "startLine": 224,
+          "endLine": 236,
+          "lens": "correctness",
+          "summary": "2021-04-27 Fix to allow single column, one level function call and using VALUES after ON DUPLICATE KEY [fix 53178141]"
+        },
+        {
+          "id": "sqlx-3ab43dbe",
+          "path": "named.go",
+          "startLine": 224,
+          "endLine": 230,
+          "lens": "correctness",
+          "summary": "2021-04-28 Fix: Table contains VALUES [fix 3ab43dbe]"
+        },
+        {
+          "id": "sqlx-f107302e",
+          "path": "named.go",
+          "startLine": 245,
+          "endLine": 251,
+          "lens": "correctness",
+          "summary": "2021-05-07 Fix: Make sure loc[1] exists [fix f107302e]"
+        }
+      ]
+    }
+  ]
+}

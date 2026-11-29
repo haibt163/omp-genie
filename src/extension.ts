@@ -17,6 +17,7 @@ import {
 	isStaticTool,
 	parseGenieArgs,
 	resultMentionsDeniedPath,
+	stripDeniedReadEntries,
 	unexpectedActiveTools,
 } from "./safety.ts";
 
@@ -326,6 +327,12 @@ export default function genieExtension(pi: ExtensionAPI): void {
 		const text = event.content
 			.filter((part): part is Extract<(typeof event.content)[number], { type: "text" }> => part.type === "text")
 			.map(part => part.text);
+		if (event.toolName === "read") {
+			const stripped = stripDeniedReadEntries(text);
+			if (stripped !== undefined) {
+				return { content: stripped.map(value => ({ type: "text" as const, text: value })) };
+			}
+		}
 		if (!resultMentionsDeniedPath(event.toolName, text)) return;
 		return {
 			content: [

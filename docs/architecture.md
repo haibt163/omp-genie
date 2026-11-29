@@ -29,11 +29,11 @@ flowchart TD
     A -- yes --> Q["Ask one focused question; stop"]
     A -- no --> K["Up to 25 raw observations -> genie_rank"]
     K --> C["Validate shape, limits, citations"]
-    C --> H["Local sanitisation + 32 KiB per Jev batch"]
+    C --> H["Verified citation windows + local sanitisation + 32 KiB per Jev batch"]
     H --> J{"TUI/eval consent + Jev capability + credentials?"}
-    J -- yes --> X["Consent dialog -> Jev triage + duplicate pass -> actual backend/usage"]
+    J -- yes --> X["Consent dialog -> Jev triage (incl. real defect) + duplicate pass -> calibrated gate -> actual backend/usage"]
     J -- no --> D["Reduced ranking: evidence + main model, labelled"]
-    X --> O["Rank in code; dedupe clusters; top 3"]
+    X --> O["Rank in code; dedupe clusters; gate; up to 3"]
     D --> O
     O --> P["Custom genie-report row + exact prompts"]
     P --> Z["Restore original active tools"]
@@ -182,10 +182,13 @@ Genie sanitises its own payload; OMP's secret subsystem is not reused.
 - **Never sent to Jev:** conversation, full files, tool transcripts, raw `nextPrompt`, system
   prompts, images, binary content, credentials, endpoint secrets.
 - **Sent per triage batch:** project goals, focus, assumptions, and up to 8 observations with id,
-  title, lens, claim, why-it-matters, and sanitised evidence path/line/quote.
+  title, lens, claim, why-it-matters, sanitised evidence path/line/quote, and a short verified
+  context window (at most three lines each side, 600 characters per window, 1,200 per observation).
 - **Sent in the duplicate pass:** project goals, observation ids/titles/lenses only.
-- **Limits:** one sanitised batch is rejected above 32 KiB. TypeSafe's request limit is 64k tokens
-  per request and 32k per question; batches are capped at 8 observations.
+- **Limits:** one sanitised batch (including context) is rejected above 32 KiB. TypeSafe's request
+  limit is 64k tokens per request and 32k per question; batches are capped at 8 observations.
+- **Context eligibility:** only citations whose local check is `verified` or `range_only` get a
+  window. Denied paths, unreadable files, binaries, and files over 1 MiB are skipped.
 - **Path exclusions:** `.env*`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`,
   `.npmrc`, `.pypirc`, `.netrc`, `secrets.*`, `.ssh/`, `.aws/`, `.gnupg/`, `.kube/`, `.git/`,
   `node_modules/`, build output, binary/oversize files.
@@ -210,9 +213,10 @@ interactive mechanism, otherwise rank in reduced mode and send nothing.**
 - The actual returned provider/model/API is reported; the primary in the dialog is not assumed to be
   the answerer.
 - `/genie` is not consent to send evidence to an additional provider.
-- **Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a `.genie-eval-fixture` marker in a cwd under
-  the OS temp directory. Both are required; a normal project cannot trigger it. The report labels
-  the run as harness consent.
+- **Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a marker at `.cache/genie-consent` in a cwd
+  under the OS temp directory. Both are required; a normal project cannot trigger it. `.cache` is a
+  denied evidence directory, so the marker is not readable as project content. The report labels the
+  run as harness consent.
 
 ## 10. Jev adapter
 
@@ -235,8 +239,9 @@ interactive mechanism, otherwise rank in reduced mode and send nothing.**
 - Report usage/cost returned by Jev and state that it is not in OMP's session ledger.
 - On an untested OMP version, allow only if all checks pass and label **UNTESTED OMP VERSION**.
 
-Jev questions per observation (five, batched at up to 8 observations):
+Jev questions per observation (six, batched at up to 8 observations):
 
+- `noul`: is the claimed defect or material risk actually present, based on the quote and context?
 - `noul`: is this materially specific to this project?
 - `noul`: does the quoted evidence directly support the claim?
 - `noul`: would this apply to almost any repository? (generic control)
@@ -247,8 +252,20 @@ A separate duplicate pass asks one `choice` per observation after the first: whi
 observation, if any, makes the same point? Code unions choices with probability ≥ 0.60 and keeps the
 highest-ranked member.
 
+### Calibrated abstention
+
+After duplicate clustering, Jev-mode candidates must clear every threshold in
+`src/scoring.ts:JEV_GATE`: real defect ≥ 0.90, quote support ≥ 0.30, project-specific ≥ 0.50,
+generic ≤ 0.30, and actionable-soon ≥ 0.50. The thresholds are provisional, tuned on six seeded
+development fixtures only, and are not calibrated risk.
+
+Candidates below the bar are omitted. A run can return one, two, three, or zero recommendations; it
+never pads to three. If no candidate clears the bar, the report says so explicitly. Reduced mode has
+no probabilities and is not gated. The report discloses how many observations the bar rejected.
+
 ## 11. Scoring and classification
 
+The real-defect probability is an admission gate, not a score component. Among admitted candidates,
 Jev supplies 55 of 100 points; checked evidence 25; the main model keeps a reduced 20.
 
 | Component | Weight | Source |
