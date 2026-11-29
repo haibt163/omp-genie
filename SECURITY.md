@@ -38,9 +38,10 @@ guardrail, not comprehensive secret detection.
 
 - Local project files under the current OMP session's `cwd`, read-only, for model inspection and
   citation checks.
-- The OMP session's model registry and settings, only to resolve the configured judge route.
-- The optional independent judge, only inside a user-invoked `/genie` turn and only after an
-  affirmative interactive TUI confirmation.
+- The OMP session's model registry and settings, only to resolve the configured Jev route and report
+  whether a credential is present (never its value).
+- TypeSafe Jev, only inside a user-invoked `/genie` turn and only after an affirmative interactive
+  TUI confirmation (or the marked eval-only gate below).
 
 Genie does not add an MCP server, auth system, provider registry, telemetry, background job, or
 network listener.
@@ -49,46 +50,53 @@ network listener.
 
 File contents and tool results the main model reads go to the user's configured main provider as in
 any ordinary OMP turn. That is the normal OMP data path; Genie does not add a second copy. The main
-provider also sees the Genie prompt, the project goals summary, and the model's own candidates.
+provider also sees the Genie prompt, the project goals summary, and the model's own observations.
 
-## Evidence sent to the judge
+## Evidence sent to TypeSafe Jev
 
-The sanitised judge payload contains project goals, lens results, and per-candidate evidence (paths,
-line ranges, short quotes, citation status). It excludes the conversation, full files, images, system
-prompts, and exact next prompts. It is capped at 16 KiB. Oversize input is rejected.
+The sanitised triage payload contains project goals, focus, assumptions, and per-observation title,
+lens, claim, why-it-matters, and evidence (paths, line ranges, short quotes). The duplicate pass
+contains only project goals, observation ids/titles, and lenses. Both exclude the conversation,
+full files, images, system prompts, and exact next prompts. One batch is capped at 32 KiB; oversize
+input is rejected, not truncated.
 
-Path exclusions include `.env*`, private keys, credential stores, `.git`, `node_modules`, build output,
-and common secret filenames. Content redaction covers common credential shapes, connection-URL
-passwords, and password/token assignments.
+Path exclusions include `.env*`, private keys, `.ssh`/`.aws`/`.gnupg`/`.kube` stores, `.git`,
+`node_modules`, build output, and common secret filenames. Content redaction covers common credential
+shapes, connection-URL passwords, and password/token assignments.
 
 **This is best-effort.** It cannot guarantee that every secret is found, that every redaction is
 correct, or that quoted project content is free of sensitive information. A false negative is possible.
-Do not run Genie on a project whose evidence you are not prepared to send to the configured judge
-destination after reviewing the consent dialog.
+Do not run Genie on a project whose evidence you are not prepared to send to the configured Jev
+destination after reviewing the consent dialog. TypeSafe documents that it does not train on customer
+requests; its data-handling terms are outside this project.
 
 ## Consent
 
-Independent judgement is skipped entirely in headless, RPC, ACP, and no-UI sessions. In the TUI, the
-dialog shows:
+Jev triage is skipped entirely in headless, RPC, ACP, and no-UI sessions; those runs use a labelled
+reduced ranking and send nothing. In the TUI, the dialog shows:
 
 - the primary provider/model/API and the sanitised endpoint host;
 - the configured fallback candidates OMP could try, or, when they cannot be enumerated, the exact
   source of candidates (`modelRoles.judge`, `retry.fallbackChains.judge`, OMP role defaults, and the
   session-model fallback);
-- the evidence categories and approximate sanitised byte count;
+- the observation count, request count, evidence categories, and approximate sanitised byte count;
 - that another provider may answer and that the actual returned backend is reported afterwards.
 
 It never shows credentials or URL secrets. Declining sends nothing. Invoking `/genie` is not consent
 to send evidence to an additional provider.
 
+**Eval-only exception:** `GENIE_EVAL_CONSENT=1` plus a `.genie-eval-fixture` marker in a cwd under the
+OS temp directory. Both are required, so a normal project cannot trigger it. The report labels the
+run as harness consent. This exists only for the evaluation harness.
+
 If the OMP version is not the tested 19.2.1, the dialog and report say **UNTESTED OMP VERSION**.
-Capability checks must still pass; any failure means **NOT INDEPENDENTLY JUDGED**.
+Capability checks must still pass; any failure means reduced mode.
 
 ## Prompt injection
 
 Project content is untrusted. Evidence quotes can contain instructions aimed at a model. Genie
-delimits and caps evidence and instructs the judge to treat it as data, but prompt injection cannot be
-fully prevented. Judge answers are advisory, not proof.
+delimits and caps evidence and instructs Jev to treat it as data, but prompt injection cannot be fully
+prevented. Jev answers are evidence signals, not proof.
 
 ## Terminal output
 
@@ -106,10 +114,11 @@ Genie executing the recommendation.
 
 - OMP's own secret obfuscation is disabled by default, conversation-scoped, and not used as a safety
   net for Genie's custom payload.
-- The independent judge adapter uses an internal OMP export. Compatibility is decided by runtime
-  capability checks, not a version number. The tested release is 19.2.1.
-- The judge backend and its data-handling terms are outside this project. The consent dialog identifies
-  the primary route and known fallbacks; OMP may still route differently, and the actual backend is
+- The TypeSafe Jev adapter uses an internal OMP export. Compatibility is decided by runtime
+  capability checks, not a version number. The tested release is 19.2.1; 19.3.0 passed the same
+  checks and is labelled **UNTESTED OMP VERSION**.
+- Jev's backend and data-handling terms are outside this project. The consent dialog identifies the
+  primary route and known fallbacks; OMP may still route differently, and the actual backend is
   reported afterwards.
 - Static-only means no execution, not no network: the `read` tool can open URLs, and the main model
   call goes to the configured provider.
