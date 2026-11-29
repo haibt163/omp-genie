@@ -6,8 +6,11 @@ import genieExtension from "../src/extension.ts";
 import {
 	GENIE_TOOL,
 	activeToolsForMode,
+	deniedToolInputReason,
 	isExecutionCapableTool,
+	isHostSpecialTool,
 	parseGenieArgs,
+	resultMentionsDeniedPath,
 	unexpectedActiveTools,
 } from "../src/safety.ts";
 
@@ -104,36 +107,37 @@ async function emit(state: FakeState, event: string, payload: unknown, sessionId
 	return results;
 }
 
-test("parses focus and the --verify opt-in", () => {
-	assert.deepEqual(parseGenieArgs(""), { ok: true, value: { mode: "static", focus: "all" } });
-	assert.deepEqual(parseGenieArgs("security"), { ok: true, value: { mode: "static", focus: "security" } });
-	assert.deepEqual(parseGenieArgs("--verify security"), {
-		ok: true,
-		value: { mode: "verify", focus: "security" },
-	});
-	assert.deepEqual(parseGenieArgs("security --verify"), {
-		ok: true,
-		value: { mode: "verify", focus: "security" },
-	});
+test("parses one focus and rejects options", () => {
+	assert.deepEqual(parseGenieArgs(""), { ok: true, value: { focus: "all" } });
+	assert.deepEqual(parseGenieArgs("security"), { ok: true, value: { focus: "security" } });
+	assert.deepEqual(parseGenieArgs("all"), { ok: true, value: { focus: "all" } });
+	assert.equal(parseGenieArgs("--verify").ok, false);
 	assert.equal(parseGenieArgs("--verify --yolo").ok, false);
 	assert.equal(parseGenieArgs("quality").ok, false);
 	assert.equal(parseGenieArgs("security tests").ok, false);
 });
 
-test("the active set is only read, grep, glob, and genie_rank in both modes", () => {
-	for (const mode of ["static", "verify"] as const) {
-		const active = activeToolsForMode(mode);
-		assert.deepEqual(active.sort(), ["genie_rank", "glob", "grep", "read"]);
-		assert.deepEqual(
-			active.filter(name => isExecutionCapableTool(name)),
-			[],
-		);
-	}
-	assert.deepEqual(unexpectedActiveTools(["read", "grep", "glob", GENIE_TOOL, "report_issue"], "static"), []);
-	assert.deepEqual(unexpectedActiveTools(["read", "grep", "glob", GENIE_TOOL, "bash", "mcp__x"], "static"), [
+test("the active set is only read, grep, glob, and genie_rank", () => {
+	const active = activeToolsForMode();
+	assert.deepEqual(active.sort(), ["genie_rank", "glob", "grep", "read"]);
+	assert.deepEqual(
+		active.filter(name => isExecutionCapableTool(name)),
+		[],
+	);
+	assert.deepEqual(unexpectedActiveTools(["read", "grep", "glob", GENIE_TOOL, "report_issue"]), []);
+	assert.deepEqual(unexpectedActiveTools(["read", "grep", "glob", GENIE_TOOL, "bash", "mcp__x"]), [
 		"bash",
 		"mcp__x",
 	]);
+});
+
+test("inherited object names are not host-special tools", () => {
+	assert.equal(isHostSpecialTool("report_issue"), true);
+	assert.equal(isHostSpecialTool("constructor"), false);
+	assert.equal(isHostSpecialTool("toString"), false);
+	assert.equal(isHostSpecialTool("__proto__"), false);
+	assert.equal(isExecutionCapableTool("constructor"), true);
+	assert.deepEqual(unexpectedActiveTools(["read", "constructor"]), ["constructor"]);
 });
 
 test("default /genie activates only the static set and restores the original after completion", async () => {
@@ -144,7 +148,7 @@ test("default /genie activates only the static set and restores the original aft
 	assert.deepEqual(state.active.sort(), ["genie_rank", "glob", "grep", "read"]);
 	assert.equal(state.sent.length, 1);
 	assert.match(state.sent[0] ?? "", /static-only/);
-	assert.match(state.sent[0] ?? "", /Do not propose verification commands/);
+	assert.doesNotMatch(state.sent[0] ?? "", /verificationCommands/);
 
 	await emit(state, "agent_end", { willContinue: false, awaitingAsyncWork: false });
 	assert.deepEqual(state.active, original);
@@ -215,13 +219,57 @@ test("session transitions restore the original set and cancel if restoration fai
 	assert.deepEqual(cancelled[0], { cancel: true });
 });
 
-test("verification mode is still static and never activates bash", async () => {
+test("restores tools after an aborted terminal agent_end (Esc interrupt)", async () => {
 	const original = ["read", "grep", "glob", "bash"];
 	const { pi, state } = fakePi(original);
 	genieExtension(pi);
-	await runCommand(state, "--verify");
+	await runCommand(state, "");
 	assert.deepEqual(state.active.sort(), ["genie_rank", "glob", "grep", "read"]);
-	assert.match(state.sent[0] ?? "", /verification proposal/);
-	assert.match(state.sent[0] ?? "", /not executed by Genie/);
-	assert.equal(state.active.includes("bash"), false);
+	// OMP emits a terminal agent_end for a user-aborted loop; stopReason lives in messages.
+	await emit(state, "agent_end", {
+		willContinue: false,
+		messages: [{ role: "assistant", stopReason: "aborted", content: [] }],
+	});
+	assert.deepEqual(state.active, original);
+});
+
+test("blocks read and search on denied, secret, and outside paths", async () => {
+	const cwd = process.cwd();
+	for (const [tool, path] of [
+		["read", ".env"],
+		["read", ".env.local:1-5"],
+		["read", "config/id_rsa"],
+		["read", "certs/server.pem"],
+		["read", "../outside.txt"],
+		["grep", ".npmrc"],
+		["glob", ".ssh"],
+	] as const) {
+		const reason = deniedToolInputReason(tool, { path }, cwd);
+		assert.ok(reason !== undefined, `${tool} ${path} should be denied`);
+	}
+	assert.equal(deniedToolInputReason("read", { path: "src/index.ts" }, cwd), undefined);
+	assert.equal(deniedToolInputReason("read", { path: "src/a.ts;src/b.ts" }, cwd), undefined);
+	assert.equal(deniedToolInputReason("grep", { pattern: "env" }, cwd), undefined);
+	assert.ok(deniedToolInputReason("glob", { pattern: "**/.env*" }, cwd) !== undefined);
+});
+
+test("withholds grep and glob results that mention a denied path", async () => {
+	assert.equal(resultMentionsDeniedPath("read", [".env:1: SECRET=x"]), false);
+	assert.equal(resultMentionsDeniedPath("grep", ["src/a.ts:10: process.env"]), false);
+	assert.equal(resultMentionsDeniedPath("grep", [".env:1: SECRET=x"]), true);
+	assert.equal(resultMentionsDeniedPath("glob", ["src/index.ts", "certs/server.key"]), true);
+
+	const { pi, state } = fakePi(["read", "bash"]);
+	genieExtension(pi);
+	await runCommand(state, "");
+	const result = await emit(state, "tool_result", {
+		type: "tool_result",
+		toolName: "grep",
+		input: {},
+		content: [{ type: "text", text: ".env:3: API_KEY=fake\n" }],
+		isError: false,
+	});
+	const filtered = result[0] as { isError?: boolean; content?: Array<{ text?: string }> };
+	assert.equal(filtered.isError, true);
+	assert.match(filtered.content?.[0]?.text ?? "", /withheld/u);
 });

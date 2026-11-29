@@ -1,5 +1,7 @@
 # OMP Genie
 
+[![CI](https://github.com/haibt163/omp-genie/actions/workflows/ci.yml/badge.svg)](https://github.com/haibt163/omp-genie/actions/workflows/ci.yml)
+
 User-invoked, evidence-grounded opportunity discovery and prioritisation for
 [OMP](https://github.com/can1357/oh-my-pi).
 
@@ -9,8 +11,7 @@ returns the top three with an exact next prompt for each.
 
 Default `/genie` is **static-only at the OMP tool level**: it activates only `read`, `grep`, `glob`,
 and its own ranking tool. It cannot run shell commands, project scripts, tests, builds, package
-managers, git, `gh`, subagents, MCP tools, or other extensions. `/genie --verify` proposes exact
-verification commands for you to run; Genie does not execute them.
+managers, git, `gh`, subagents, MCP tools, or other extensions.
 
 Tested against **OMP 19.2.1** on Windows. See [compatibility](#compatibility).
 
@@ -60,7 +61,9 @@ input contract.
 
 The run produced three recommendations (one MUST FIX, two FUTURE WORK); the third was correctly
 downgraded to **CONFLICTING / INSUFFICIENT** after a quote did not match its cited range. The full
-verbatim report is in [docs/demo-is-odd.md](docs/demo-is-odd.md).
+verbatim report is in [docs/demo.md](docs/demo.md). The finding below is **unconfirmed by the
+is-odd maintainer**; it is a static-analysis lead with a verification-first prompt, not a reported
+upstream defect.
 
 Independent judging was skipped because headless mode has no interactive consent surface.
 `/genie` did not run the project's `npm test`; the finding is static and the prompt starts with
@@ -125,8 +128,6 @@ hardening pass. Restart OMP after installing a plugin.
 ```text
 /genie                    # all lenses, static-only
 /genie security           # focus: architecture, security, performance, roadmap, tests, dependencies
-/genie --verify           # static analysis plus exact proposed verification commands (not run)
-/genie --verify security  # both
 /genie-run 1              # run the exact next prompt for recommendation 1 (interactive TUI only)
 ```
 
@@ -245,7 +246,8 @@ packages. It is not a Claude Code extension and makes no Claude compatibility cl
 ## Limitations
 
 - **Static-only by default.** No git, `gh`, shell, tests, builds, or runtime checks. This prevents
-  project code execution but loses evidence. Verification mode proposes commands; it does not run them.
+  project code execution but loses evidence. Each recommendation's next prompt starts with its own
+  verification step.
 - **Heuristic scores are not probabilities or calibrated risk.** They are a transparent ranking aid.
 - **Citations can be wrong.** A verified quote proves the cited lines exist; it does not prove the
   interpretation or that the finding matters. Unverified findings are framed as things to verify.
@@ -275,7 +277,7 @@ npm run check          # typecheck + deterministic tests
 Opt-in live checks (model-backed; not CI):
 
 ```sh
-GENIE_SAFETY_EVAL=1 npm run safety:live   # marker fixture, default vs --verify, no execution
+GENIE_SAFETY_EVAL=1 npm run safety:live   # marker fixture, no execution
 GENIE_LIVE_EVAL=1 npm run eval:live       # Genie vs plain-prompt baseline
 ```
 

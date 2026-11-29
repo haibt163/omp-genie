@@ -8,6 +8,11 @@ export const MAX_TOTAL_BYTES = 4_194_304;
 const DENIED_DIRECTORIES = new Set([
 	".git",
 	".omp",
+	".ssh",
+	".aws",
+	".gnupg",
+	".kube",
+	".azure",
 	"node_modules",
 	"dist",
 	"build",

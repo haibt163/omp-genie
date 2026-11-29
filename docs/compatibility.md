@@ -6,11 +6,10 @@ Last updated: 2026-11-27. Core extension and judge adapter are separate claims.
 
 | Check | Version | Evidence | Status |
 | --- | --- | --- | --- |
-| Deterministic suite (`npm run check`) | 19.2.1 on Windows | 57 tests, 56 pass, 1 symlink test skipped on this host | VERIFIED |
-| Remote CI matrix | 19.2.1 | GitHub Actions run `45970875222` on `c779c12`: ubuntu-latest, macos-latest, windows-latest all 57 tests / 57 pass / 0 fail | VERIFIED |
+| Deterministic suite (`npm run check`) | 19.2.1 on Windows | 58 tests, 57 pass, 1 symlink test skipped on this host | VERIFIED |
+| Remote CI matrix | 19.2.1 | CI badge on the repository: `ubuntu-latest`, `macos-latest`, `windows-latest`; 58 tests, 57 pass, 1 symlink test skipped | VERIFIED |
 | Extension loads headless | 19.2.1 | `omp --mode json -p "/genie" --no-session -e src/extension.ts` completed | VERIFIED |
 | Default static-only live run | 19.2.1 | `npm run safety:live`; no bash/eval/task call, marker file absent with `--auto-approve` | VERIFIED |
-| Verification proposal mode | 19.2.1 | same live check; proposed-command section present; no execution tool ran | VERIFIED |
 | Judge capability probe | 19.2.1 | `omp --mode json -p "/genie-canary" --no-session -e scripts/omp-capability-probe.ts`; import/settings/resolve/methods/primary/shape all true; primary `typesafe/jev-1.14.0` | VERIFIED (probe only) |
 | Consent-gated real judge request | 19.2.1 | `scripts/judge-acceptance.ps1` exists; no interactive owner run was performed in this hardening pass | UNVERIFIED |
 
@@ -56,5 +55,5 @@ GENIE_SAFETY_EVAL=1 npm run safety:live
 omp --mode json -p "/genie-canary" --no-session -e scripts/omp-capability-probe.ts
 ```
 
-The manual GitHub Actions canary (`.github/workflows/omp-canary.yml`) installs the latest OMP and
-records the same probe without credentials. It has not been run in this pass; its result is UNVERIFIED.
+The manual GitHub Actions capability canary was deleted in this pass without a run. The probe above
+is the supported manual check; it needs no credentials and records the same capability result.

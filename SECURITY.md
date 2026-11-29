@@ -23,17 +23,16 @@ Default `/genie` is **static-only at the OMP tool level**, not by prompt wording
   user had already enabled is never removed by the restore.
 - A `tool_call` guard blocks any non-allowlisted tool that is somehow invoked during the run.
 
-`/genie --verify` remains static-only. It asks the main model to propose at most three exact
-verification commands and prints them in the report. **Genie does not execute them.** OMP's extension
-API can observe tool calls and request approvals, but it does not let an extension force a normal
-approval prompt when the host was started with `--auto-approve`. Rather than add a second, weaker
-approval and call it OMP's, verification mode stops at a proposal. The user runs a command under
-their own OMP approval policy.
-
 The default mode has no git or `gh` evidence. Those would require executing an external program;
 Genie does not keep a fixed-argument runner in the static allowlist. The model can still read files
 and infer what is documented, but it must mark git-history, issue/PR, test, build, and runtime lenses
 as `not_inspected` or UNVERIFIED. This is a real evidence loss, stated in every report.
+
+In-flight `read`, `grep`, and `glob` calls are checked against the same credential/secret path
+denylist used for citations: `.env*`, private keys, `.ssh`/`.aws`/`.gnupg`/`.kube` stores, credential
+files, and paths outside the project are blocked before the tool runs. A `grep` or `glob` result that
+still names such a path is withheld as an error rather than shown to the main model. This is a
+guardrail, not comprehensive secret detection.
 
 ## What Genie accesses
 

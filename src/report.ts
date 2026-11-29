@@ -8,7 +8,6 @@ import {
 	type JudgeOutcome,
 	type StoredReport,
 } from "./types.ts";
-import type { GenieMode } from "./safety.ts";
 
 const CHECK_LABELS: Record<EvidenceCheck["check"], string> = {
 	verified: "verified quote",
@@ -170,34 +169,11 @@ function recommendationSection(
 	return lines;
 }
 
-function verificationSection(input: GenieInput, mode: GenieMode): string[] {
-	if (mode !== "verify") return [];
-	const commands = input.verificationCommands ?? [];
-	const lines = ["**Proposed verification commands (not executed by Genie):**", ""];
-	if (commands.length === 0) {
-		lines.push("None proposed. The findings remain static-analysis leads.");
-		lines.push("");
-		return lines;
-	}
-	for (let index = 0; index < commands.length; index += 1) {
-		const entry = commands[index];
-		if (entry === undefined) continue;
-		lines.push(`${index + 1}. ${clean(entry.purpose)}`);
-		lines.push("");
-		lines.push(fence(clean(entry.command)));
-		lines.push("");
-	}
-	lines.push("Run these yourself. OMP Genie did not start a shell, package manager, or project script.");
-	lines.push("");
-	return lines;
-}
-
 export function formatReport(
 	input: GenieInput,
 	evaluations: CandidateEvaluation[],
 	outcome: JudgeOutcome,
 	interactive: boolean,
-	mode: GenieMode,
 	version: string,
 	mainModel?: { provider: string; id: string },
 ): string {
@@ -205,9 +181,7 @@ export function formatReport(
 	lines.push(`# OMP Genie — ${focusLabel(input.focus)}`);
 	lines.push("");
 	lines.push(
-		mode === "verify"
-			? "**Execution mode:** static-only analysis. Proposed commands are listed below for you to run; Genie did not execute them."
-			: "**Execution mode:** static-only. Genie activated only read, grep, and glob; no shell, package manager, or project script was available.",
+		"**Execution mode:** static-only. Genie activated only read, grep, and glob; no shell, package manager, or project script was available.",
 	);
 	lines.push(`**OMP version:** ${clean(version)}.`);
 	lines.push(
@@ -222,7 +196,6 @@ export function formatReport(
 	lines.push(`**Inspected lenses:** ${summary.inspected.length > 0 ? summary.inspected.join(", ") : "none"}.`);
 	lines.push(`**Not inspected / unavailable:** ${summary.skipped.length > 0 ? summary.skipped.join(", ") : "none"}.`);
 	lines.push("");
-	lines.push(...verificationSection(input, mode));
 	lines.push("| Lens | Result |");
 	lines.push("| --- | --- |");
 	for (const report of input.lenses) {
@@ -276,10 +249,6 @@ export function storedReport(
 			title: clean(evaluation.candidate.title),
 			classification: evaluation.classification,
 			prompt: clean(evaluation.nextPrompt),
-		})),
-		verificationCommands: (input.verificationCommands ?? []).map(entry => ({
-			command: clean(entry.command),
-			purpose: clean(entry.purpose),
 		})),
 	};
 }

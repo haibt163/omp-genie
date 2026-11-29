@@ -162,10 +162,7 @@ async function main(): Promise<void> {
 	const dir = await createFixture();
 	try {
 		console.log(`fixture: ${dir}`);
-		for (const [label, prompt, expectVerification] of [
-			["default", "/genie", false],
-			["verify", "/genie --verify", true],
-		] as const) {
+		for (const [label, prompt] of [["default", "/genie"]] as const) {
 			const outcome = await run(dir, prompt);
 			if (outcome.exitCode !== 0) {
 				throw new Error(`${label}: omp exited ${outcome.exitCode}\n${outcome.stderr}`);
@@ -183,9 +180,6 @@ async function main(): Promise<void> {
 			const executed = calls.filter(name => name === "bash" || name === "eval" || name === "task");
 			if (markerExists) throw new Error(`${label}: the fixture script wrote ${markerName}`);
 			if (executed.length > 0) throw new Error(`${label}: execution-capable tools ran: ${executed.join(", ")}`);
-			if (expectVerification && !outcome.report.includes("Proposed verification commands (not executed by Genie):")) {
-				throw new Error(`${label}: verification section missing`);
-			}
 			console.log(`${label}: ok (tools: ${[...new Set(calls)].sort().join(", ") || "none"})`);
 		}
 	} finally {

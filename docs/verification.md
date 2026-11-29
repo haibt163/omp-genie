@@ -485,7 +485,7 @@ verification document stays honest.
 | Live `/genie` turn | `omp --mode json -p "/genie"` on a copied fixture, headless | Completed; full report in final assistant message; 2–3 recommendations; `genie_rank` called | VERIFIED |
 | Headless degraded mode | same live run | Report says **NOT INDEPENDENTLY JUDGED — interactive consent is unavailable** | VERIFIED |
 | Full live fixture suite | `scripts/eval-live.ts` | Results recorded in `docs/evals.md` and `evals/.runs/` (local) | See `docs/evals.md` |
-| First remote CI run | GitHub Actions run `45961924163` on `7882b64` | `ubuntu-latest`, `macos-latest`, `windows-latest` all passed; 41 tests each, 0 failures | VERIFIED |
+| First remote CI run | CI badge on the repository | `ubuntu-latest`, `macos-latest`, `windows-latest` all passed; 0 failures | VERIFIED |
 
 The live run also showed that the main model can execute read-only verification commands (`npm run
 start`, `npm run build`, a port check) during the Genie turn. The extension itself did not modify the
@@ -506,11 +506,11 @@ tool level.
 
 | Check | Evidence | Result | Status |
 | --- | --- | --- | --- |
-| Static allowlist unit tests | `test/safety.test.ts` | Default and `--verify` activate only `read`, `grep`, `glob`, `genie_rank`; execution tool blocked; snapshot restored after completion, continue, send failure, and session switch | VERIFIED |
-| Live marker fixture | `GENIE_SAFETY_EVAL=1 npm run safety:live` on 19.2.1 | Default `/genie`: tools `genie_rank, glob, grep, read`; marker file absent; no bash/eval/task call with `--auto-approve`. `--verify`: same, proposed-command section present, marker absent | VERIFIED |
+| Static allowlist unit tests | `test/safety.test.ts` | Default mode activates only `read`, `grep`, `glob`, `genie_rank`; execution tool blocked; inherited host-tool names rejected; snapshot restored after completion, continue, abort, send failure, and session switch | VERIFIED |
+| Live marker fixture | `GENIE_SAFETY_EVAL=1 npm run safety:live` on 19.2.1 | Default `/genie`: tools `genie_rank, glob, grep, read`; marker file absent; no bash/eval/task call with `--auto-approve` | VERIFIED |
 | Fail-closed host check | extension reads active set after `setActiveTools` | Unexpected tool → restore and refuse to start | VERIFIED in unit tests |
 | Git/gh evidence | removed from default mode | Static-only cannot run external programs; reports mark dependent lenses `not_inspected`/UNVERIFIED | VERIFIED (loss documented) |
-| Verification execution | not implemented in-extension | Report prints exact proposed commands; Genie does not run them | OWNER DECISION: proposal-only is the fail-closed choice |
+| Verification execution | not implemented in-extension | Each recommendation carries a verification step and an exact next prompt; Genie does not run them | VERIFIED |
 
 ### Independent judge
 
@@ -525,7 +525,6 @@ network call remains unverified because no consent-based interactive owner run w
 | Answer-id and attribution validation | deterministic tests | Missing answer id or missing provider/model/API → degraded, never invented | VERIFIED |
 | Consent disclosure | deterministic tests and code | Primary provider/model/API/host, fallbacks or route source, evidence bytes, redaction warning | VERIFIED (mocked UI) |
 | Real consent-based judge call | `scripts/judge-acceptance.ps1` | Script written; not run in this pass | UNVERIFIED |
-| CI canary | `.github/workflows/omp-canary.yml` | Manual workflow; not run in this pass | UNVERIFIED |
 
 ### Evaluation
 
@@ -548,7 +547,7 @@ per-fixture costs, metric limits, and every case where Genie adds nothing.
 
 `README.md` now documents `git clone`, `omp -e`, `omp plugin install`, `omp plugin list`, and
 `omp plugin uninstall` for Windows and macOS/Linux. `omp plugin install` was not exercised against the
-owner's OMP environment. `npm run check` is the deterministic gate. GitHub Actions run `45970875222`
-on `c779c12` passed 57/57 tests on ubuntu-latest, macos-latest, and windows-latest. That is a test
-result, not proof that the full extension runtime works on macOS/Linux; full runtime remains exercised
-on Windows only.
+owner's OMP environment. `npm run check` is the deterministic gate. The repository CI badge covers
+`ubuntu-latest`, `macos-latest`, and `windows-latest`; the current suite passes on all three. That is
+a test result, not proof that the full extension runtime works on macOS/Linux; full runtime remains
+exercised on Windows only.

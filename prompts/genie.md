@@ -5,7 +5,7 @@ You are running a user-invoked Genie pass for this project. Focus: **{{FOCUS}}**
 Your job is to find what deserves attention next across the whole project, not to review a diff, run
 a task, or repeat generic best practice. Work only from evidence you inspect in this turn.
 
-This run is **static-only** (mode: `{{MODE}}`). The only project tools available are `read`, `grep`,
+This run is **static-only**. The only project tools available are `read`, `grep`,
 and `glob`, plus `genie_rank`. Do not attempt shell commands, `git`, `gh`, package managers, builds,
 tests, servers, debuggers, subagents, MCP tools, or network calls. If a conclusion depends on running
 something, record it as `not_inspected` or **UNVERIFIED** and propose a verification step. Do not
@@ -84,10 +84,7 @@ Use these exact JSON keys:
   `dependencies`, `roadmap_intent`, `release_operations`;
 - lens status: `finding`, `no_finding`, `not_inspected`, `not_applicable`;
 - evidence kind: `file`, `git`, `issue`, `other`;
-- evidence status: `VERIFIED`, `UNVERIFIED`, `CONFLICTING_INSUFFICIENT`;
-- `verificationCommands` (only when the mode instruction asks for it): at most three
-  `{ "command": string, "purpose": string }` objects. Each command must be a single line. These are
-  proposals for the user to run; Genie does not execute them.
+- evidence status: `VERIFIED`, `UNVERIFIED`, `CONFLICTING_INSUFFICIENT`.
 
 Use the focus value exactly as supplied: `{{FOCUS}}`.
 

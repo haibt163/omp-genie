@@ -32,8 +32,8 @@ same command on Windows, macOS, and Linux.
 4. Never present an unverified or conflicting finding as a confirmed defect. The next prompt for an
    unverified finding must start with verification.
 5. Keep default `/genie` static-only. Do not add `bash`, `eval`, `debug`, `task`, MCP, or another
-   execution-capable tool to the allowlist. Do not execute proposed verification commands in-extension
-   unless OMP exposes a verified way to force its normal approval prompt.
+   execution-capable tool to the allowlist. The extension never executes a recommendation or a
+   verification command; the next prompt is for the user to run under their own approval policy.
 6. Do not make the independent judge's impact answer a scoring input without an evaluation and an
    explicit design decision. It is advisory/display-only.
 7. Do not claim comprehensive secret protection. Add planted-secret tests for new patterns and
@@ -79,6 +79,11 @@ Any change to the OMP API boundary must update:
 - the capability checks in `src/judge.ts` if the judge contract changes;
 - `docs/verification.md` with a new source citation or observed result;
 - tests that fail closed when the API is missing.
+
+**After every OMP upgrade**, re-run `GENIE_SAFETY_EVAL=1 npm run safety:live` manually before
+claiming static-only behaviour. The deterministic suite mocks the host; only the live marker fixture
+proves that the installed OMP actually restricts the tool set and does not run project scripts under
+`--auto-approve`. Record the OMP version and result in `docs/compatibility.md`.
 
 Do not silently widen a version range based on a `main`-branch API or a single probe pass.
 

@@ -1,3 +1,5 @@
+import * as path from "node:path";
+import { isDeniedRelativePath } from "./evidence.ts";
 import { FOCUS_AREAS, type Focus } from "./types.ts";
 
 /**
@@ -31,10 +33,16 @@ export const HOST_SPECIAL_TOOLS: Readonly<Record<string, true>> = {
 	yield: true,
 };
 
-export type GenieMode = "static" | "verify";
+/**
+ * Own-property check. A plain `HOST_SPECIAL_TOOLS[name]` lookup also returns
+ * inherited `Object.prototype` members such as `constructor`, which would let
+ * a tool by that name through the static-only guard.
+ */
+export function isHostSpecialTool(name: string): boolean {
+	return Object.hasOwn(HOST_SPECIAL_TOOLS, name) && HOST_SPECIAL_TOOLS[name] === true;
+}
 
 export interface GenieArgs {
-	mode: GenieMode;
 	focus: Focus;
 }
 
@@ -44,14 +52,9 @@ export type GenieArgsResult =
 
 export function parseGenieArgs(args: string): GenieArgsResult {
 	const tokens = args.trim().split(/\s+/u).filter(Boolean);
-	let mode: GenieMode = "static";
 	let focus: Focus | undefined;
 	for (const token of tokens) {
 		const lower = token.toLowerCase();
-		if (lower === "--verify") {
-			mode = "verify";
-			continue;
-		}
 		if (lower.startsWith("-")) {
 			return { ok: false, error: `Unknown option: ${token}` };
 		}
@@ -69,12 +72,10 @@ export function parseGenieArgs(args: string): GenieArgsResult {
 			};
 		}
 	}
-	return { ok: true, value: { mode, focus: focus ?? "all" } };
+	return { ok: true, value: { focus: focus ?? "all" } };
 }
 
-export function activeToolsForMode(_mode: GenieMode): string[] {
-	// Verification mode is also static-only. It collects proposed commands and
-	// prints them; it never activates a shell or a runner.
+export function activeToolsForMode(): string[] {
 	return [...STATIC_TOOL_ALLOWLIST, GENIE_TOOL];
 }
 
@@ -83,7 +84,7 @@ export function isStaticTool(name: string): boolean {
 }
 
 export function isExecutionCapableTool(name: string): boolean {
-	return !isStaticTool(name) && name !== GENIE_TOOL && HOST_SPECIAL_TOOLS[name] !== true;
+	return !isStaticTool(name) && name !== GENIE_TOOL && !isHostSpecialTool(name);
 }
 
 /**
@@ -92,7 +93,96 @@ export function isExecutionCapableTool(name: string): boolean {
  * tools makes the run fail closed: a host that cannot restrict execution must
  * not be treated as static-only.
  */
-export function unexpectedActiveTools(active: readonly string[], mode: GenieMode): string[] {
-	const allowed = new Set(activeToolsForMode(mode));
-	return active.filter(name => !allowed.has(name) && HOST_SPECIAL_TOOLS[name] !== true);
+export function unexpectedActiveTools(active: readonly string[]): string[] {
+	const allowed = new Set(activeToolsForMode());
+	return active.filter(name => !allowed.has(name) && !isHostSpecialTool(name));
+}
+
+const PATH_ARG_TOOLS: Readonly<Record<string, true>> = {
+	read: true,
+	grep: true,
+	glob: true,
+};
+
+function stripSelector(raw: string): string {
+	let value = raw.trim();
+	const archive = value.indexOf("!");
+	if (archive > 0) value = value.slice(0, archive);
+	return value.replace(/(?::(?:raw|\d+(?:[,-]\d*)?))+$/iu, "");
+}
+
+function isLocalPath(value: string): boolean {
+	if (/^[a-z][a-z0-9+.-]*:\/\//iu.test(value) && !/^[a-zA-Z]:[\\/]/u.test(value)) return false;
+	return !value.startsWith("internal:") && !value.startsWith("mcp:");
+}
+
+function pathArgumentParts(raw: string): string[] {
+	return raw
+		.split(/[;,]/u)
+		.map(part => stripSelector(part))
+		.filter(part => part !== "");
+}
+
+/**
+ * Why a static read/search tool call must be blocked before it runs, or
+ * `undefined` when it may proceed. Local paths must stay inside the session
+ * cwd and must not match the credential/secret path denylist already used for
+ * cited evidence. `glob` patterns that name a denied basename are blocked too:
+ * a listing of `.env*` still discloses which secrets exist.
+ */
+export function deniedToolInputReason(
+	toolName: string,
+	input: unknown,
+	cwd: string,
+): string | undefined {
+	if (PATH_ARG_TOOLS[toolName] !== true || typeof input !== "object" || input === null) return undefined;
+	const record = input as Record<string, unknown>;
+	const rawPath = record.path;
+	if (typeof rawPath === "string") {
+		for (const part of pathArgumentParts(rawPath)) {
+			if (!isLocalPath(part)) continue;
+			const absolute = path.resolve(cwd, part);
+			const relative = path.relative(cwd, absolute);
+			const inside = relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+			if (!inside) {
+				return "the requested path is outside the project directory";
+			}
+			if (isDeniedRelativePath(relative)) {
+				return "the requested path is a credential, secret, or excluded build path";
+			}
+		}
+	}
+	if (toolName === "glob" && typeof record.pattern === "string") {
+		const segments = record.pattern
+			.replaceAll("\\", "/")
+			.split("/")
+			.map(segment => segment.replaceAll(/[^A-Za-z0-9._-]/gu, ""))
+			.filter(segment => segment !== "");
+		if (segments.some(segment => isDeniedRelativePath(segment))) {
+			return "the requested glob targets credentials, secrets, or an excluded build path";
+		}
+	}
+	return undefined;
+}
+
+/**
+ * Grep and glob can search a directory without naming every file. If their
+ * result still mentions a denied path, withhold the whole result rather than
+ * risk handing credential content to the main model.
+ */
+export function resultMentionsDeniedPath(toolName: string, content: readonly string[]): boolean {
+	if (toolName !== "grep" && toolName !== "glob") return false;
+	for (const text of content) {
+		for (const rawLine of text.split(/\r?\n/u)) {
+			const line = rawLine.trim();
+			if (line === "") continue;
+			if (toolName === "glob") {
+				if (isDeniedRelativePath(stripSelector(line))) return true;
+				continue;
+			}
+			const header = /^(\S+?):\d+(?:-\d+)?:/u.exec(line);
+			if (header?.[1] !== undefined && isDeniedRelativePath(stripSelector(header[1]))) return true;
+		}
+	}
+	return false;
 }

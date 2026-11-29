@@ -15,13 +15,11 @@ import { evaluateCandidate, sortEvaluations } from "./scoring.ts";
 import type { CandidateEvaluation, GenieInput, JudgeOutcome, RankingResult } from "./types.ts";
 import { parseGenieInput } from "./validate.ts";
 import { sanitizeText } from "./sanitize.ts";
-import type { GenieMode } from "./safety.ts";
 
 export const MAX_JUDGE_STATE_BYTES = 16 * 1024;
 
 export interface RankOptions {
 	version: string;
-	mode?: GenieMode;
 	probeJudge?: (ctx: ExtensionContext, version: string) => Promise<JudgeProbe>;
 }
 
@@ -97,13 +95,10 @@ function detailsFor(
 	evaluations: CandidateEvaluation[],
 	outcome: JudgeOutcome,
 	interactive: boolean,
-	mode: GenieMode,
 ): Record<string, unknown> {
 	return {
 		focus: input.focus,
-		mode,
 		interactive,
-		verificationCommands: input.verificationCommands ?? [],
 		candidateCount: input.candidates.length,
 		recommendations: evaluations.slice(0, 3).map(evaluation => ({
 			title: sanitizeText(evaluation.candidate.title).text,
@@ -147,7 +142,6 @@ export async function rankCandidates(
 	if (!parsed.ok) return validationFailure(parsed.errors);
 	const input = parsed.value;
 	const interactive = ctx.mode === "tui" && ctx.hasUI;
-	const mode = options.mode ?? "static";
 
 	let summaries;
 	try {
@@ -240,7 +234,6 @@ export async function rankCandidates(
 		evaluations,
 		outcome,
 		interactive,
-		mode,
 		options.version,
 		ctx.model === undefined ? undefined : { provider: ctx.model.provider, id: ctx.model.id },
 	);
@@ -248,6 +241,6 @@ export async function rankCandidates(
 		ok: true,
 		report,
 		stored: storedReport(input, evaluations),
-		details: detailsFor(input, evaluations, outcome, interactive, mode),
+		details: detailsFor(input, evaluations, outcome, interactive),
 	};
 }

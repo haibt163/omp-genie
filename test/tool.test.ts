@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { test } from "node:test";
 import { baseCandidate, baseInput, fakeContext, fakeProbe } from "./helpers.ts";
 import { rankCandidates } from "../src/tool.ts";
+import { parseGenieArgs } from "../src/safety.ts";
 import type { GenieInput } from "../src/types.ts";
 
 async function withProject(run: (cwd: string) => Promise<void>): Promise<void> {
@@ -195,41 +196,10 @@ test("rejects subagents and handles zero candidates", async () => {
 	});
 });
 
-test("verification mode lists proposed commands and never claims execution", async () => {
-	await withProject(async cwd => {
-		const { ctx } = fakeContext({ cwd, mode: "print", hasUI: false });
-		const input = baseInput({
-			verificationCommands: [
-				{ command: "npm test", purpose: "Run the documented test command." },
-				{ command: "npm run build", purpose: "Check whether the build writes an artifact." },
-			],
-		});
-		const result = await rankCandidates(structuredClone(input), ctx, undefined, {
-			version: "19.2.1",
-			mode: "verify",
-			probeJudge: async () => fakeProbe(["c1"]),
-		});
-		assert.equal(result.ok, true);
-		assert.match(result.report, /Proposed verification commands \(not executed by Genie\)/u);
-		assert.match(result.report, /npm test/u);
-		assert.match(result.report, /npm run build/u);
-		assert.match(result.report, /Genie did not start a shell, package manager, or project script/u);
-		assert.match(result.report, /\*\*OMP version:\*\* 19\.2\.1/u);
-		assert.match(result.report, /\*\*Main model:\*\* unknown/u);
-		assert.equal(result.stored?.verificationCommands.length, 2);
-	});
-});
-
-test("static mode omits the proposed-command section", async () => {
-	await withProject(async cwd => {
-		const { ctx } = fakeContext({ cwd, mode: "print", hasUI: false });
-		const input = baseInput({
-			verificationCommands: [{ command: "npm test", purpose: "Should not be printed in static mode." }],
-		});
-		const result = await rankCandidates(structuredClone(input), ctx, undefined, options());
-		assert.equal(result.ok, true);
-		assert.doesNotMatch(result.report, /Proposed verification commands/u);
-	});
+test("verification is not a mode and unknown options are rejected", () => {
+	const result = parseGenieArgs("--verify");
+	assert.equal(result.ok, false);
+	if (!result.ok) assert.match(result.error, /Unknown option/u);
 });
 
 test("discloses an untested OMP version and the configured fallback candidates", async () => {

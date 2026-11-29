@@ -10,31 +10,25 @@ import { sanitizeText } from "./sanitize.ts";
 import { rankCandidates } from "./tool.ts";
 import {
 	GENIE_TOOL,
-	HOST_SPECIAL_TOOLS,
 	activeToolsForMode,
+	deniedToolInputReason,
+	isHostSpecialTool,
 	isStaticTool,
 	parseGenieArgs,
+	resultMentionsDeniedPath,
 	unexpectedActiveTools,
-	type GenieMode,
 } from "./safety.ts";
 
 interface ActiveRun {
 	sessionId: string;
 	snapshot: string[];
-	mode: GenieMode;
 }
 
-function loadPrompt(focus: string, mode: GenieMode): string {
+function loadPrompt(focus: string): string {
 	const promptDir = new URL("../prompts/", import.meta.url);
 	const genie = readFileSync(fileURLToPath(new URL("genie.md", promptDir)), "utf8");
 	const rubric = readFileSync(fileURLToPath(new URL("rubric.md", promptDir)), "utf8");
-	const modeInstruction =
-		mode === "verify"
-			? "Propose up to three exact verification commands in `verificationCommands`. They are listed in the report and are not executed by Genie."
-			: "Do not propose verification commands in this mode; the report is a static-analysis result.";
-	return `${genie}\n\n${modeInstruction}\n\n---\n\n${rubric}`
-		.replaceAll("{{FOCUS}}", focus)
-		.replaceAll("{{MODE}}", mode === "verify" ? "verification proposal" : "static-only");
+	return `${genie}\n\n---\n\n${rubric}`.replaceAll("{{FOCUS}}", focus).replaceAll("{{MODE}}", "static-only");
 }
 
 function errorText(error: unknown): string {
@@ -98,11 +92,6 @@ export default function genieExtension(pi: ExtensionAPI): void {
 		whatWouldChangeRanking: z.string(),
 	});
 
-	const verificationCommandSchema = z.object({
-		command: z.string(),
-		purpose: z.string(),
-	});
-
 	pi.registerTool({
 		name: GENIE_TOOL,
 		label: "Genie Rank",
@@ -120,7 +109,6 @@ export default function genieExtension(pi: ExtensionAPI): void {
 				}),
 			),
 			candidates: z.array(candidateSchema),
-			verificationCommands: z.array(verificationCommandSchema).max(3).optional(),
 		}),
 		approval: "read",
 		defaultInactive: true,
@@ -128,10 +116,8 @@ export default function genieExtension(pi: ExtensionAPI): void {
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			try {
 				const sessionId = ctx.sessionManager.getSessionId();
-				const mode = activeRuns.get(sessionId)?.mode ?? "static";
 				const result = await rankCandidates(params, ctx, signal, {
 					version: pi.pi.VERSION,
-					mode,
 				});
 				if (result.stored !== undefined) {
 					lastBySession.set(sessionId, result.stored);
@@ -171,7 +157,7 @@ export default function genieExtension(pi: ExtensionAPI): void {
 
 	pi.registerCommand("genie", {
 		description:
-			"Static-only project opportunity discovery. Optional --verify proposes exact commands without running them. Focus: architecture, security, performance, roadmap, tests, dependencies",
+			"Static-only project opportunity discovery. Focus: architecture, security, performance, roadmap, tests, dependencies",
 		handler: async (args, ctx) => {
 			if (ctx.agent.kind !== "main") {
 				ctx.ui.notify("OMP Genie runs only in the main session.", "warning");
@@ -190,14 +176,14 @@ export default function genieExtension(pi: ExtensionAPI): void {
 			}
 			let prompt: string;
 			try {
-				prompt = loadPrompt(parsed.value.focus, parsed.value.mode);
+				prompt = loadPrompt(parsed.value.focus);
 			} catch {
 				ctx.ui.notify("OMP Genie could not read its prompt files. Reinstall or check the package.", "error");
 				return;
 			}
 
 			const snapshot = pi.getActiveTools();
-			const requested = activeToolsForMode(parsed.value.mode);
+			const requested = activeToolsForMode();
 			try {
 				await pi.setActiveTools(requested);
 			} catch {
@@ -205,7 +191,7 @@ export default function genieExtension(pi: ExtensionAPI): void {
 				return;
 			}
 			const active = pi.getActiveTools();
-			const unexpected = unexpectedActiveTools(active, parsed.value.mode);
+			const unexpected = unexpectedActiveTools(active);
 			if (!active.includes(GENIE_TOOL)) {
 				await failClosed(ctx, snapshot, "the ranking tool is not active after tool restriction.");
 				return;
@@ -219,7 +205,7 @@ export default function genieExtension(pi: ExtensionAPI): void {
 				return;
 			}
 
-			activeRuns.set(sessionId, { sessionId, snapshot, mode: parsed.value.mode });
+			activeRuns.set(sessionId, { sessionId, snapshot });
 			try {
 				await pi.sendUserMessage(prompt, { attribution: "agent" });
 			} catch (error) {
@@ -282,13 +268,40 @@ export default function genieExtension(pi: ExtensionAPI): void {
 	pi.on("tool_call", (event, ctx) => {
 		const run = activeRuns.get(ctx.sessionManager.getSessionId());
 		if (run === undefined) return;
-		if (isStaticTool(event.toolName) || event.toolName === GENIE_TOOL || HOST_SPECIAL_TOOLS[event.toolName]) {
+		if (isStaticTool(event.toolName) || event.toolName === GENIE_TOOL || isHostSpecialTool(event.toolName)) {
+			if (isStaticTool(event.toolName)) {
+				const denied = deniedToolInputReason(event.toolName, event.input, ctx.cwd);
+				if (denied !== undefined) {
+					return {
+						block: true,
+						reason: `OMP Genie blocked this ${event.toolName} call: ${denied}. Search or read a specific non-sensitive file instead.`,
+					};
+				}
+			}
 			return;
 		}
 		return {
 			block: true,
 			reason:
 				"OMP Genie is static-only. Shell, eval, debugger, package managers, subagents, MCP, and extension tools are unavailable during a Genie run.",
+		};
+	});
+
+	pi.on("tool_result", (event, ctx) => {
+		const run = activeRuns.get(ctx.sessionManager.getSessionId());
+		if (run === undefined) return;
+		const text = event.content
+			.filter((part): part is Extract<(typeof event.content)[number], { type: "text" }> => part.type === "text")
+			.map(part => part.text);
+		if (!resultMentionsDeniedPath(event.toolName, text)) return;
+		return {
+			content: [
+				{
+					type: "text" as const,
+					text: "OMP Genie withheld this search result because it mentions a credential, secret, or excluded path. Narrow the search to a specific non-sensitive file.",
+				},
+			],
+			isError: true,
 		};
 	});
 

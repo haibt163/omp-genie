@@ -97,18 +97,12 @@ export interface LensReport {
 	note?: string;
 }
 
-export interface VerificationCommandInput {
-	command: string;
-	purpose: string;
-}
-
 export interface GenieInput {
 	projectGoals: string;
 	focus: Focus;
 	assumptions: string;
 	lenses: LensReport[];
 	candidates: CandidateInput[];
-	verificationCommands?: VerificationCommandInput[];
 }
 
 export type EvidenceCheckCode =
@@ -204,7 +198,6 @@ export interface StoredReport {
 	focus: Focus;
 	createdAt: number;
 	recommendations: StoredRecommendation[];
-	verificationCommands: VerificationCommandInput[];
 }
 
 export interface RankingResult {

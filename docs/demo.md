@@ -10,7 +10,9 @@
 - Judging: **NOT INDEPENDENTLY JUDGED** because headless mode has no interactive consent surface
 - Actual `tool_execution_start` events: `read` 19, `glob` 1, `genie_rank` 2 (one retry); no `bash`, `eval`, or `task` call
 
-The report below is the custom `genie-report` row, verbatim.
+The report below is the custom `genie-report` row, verbatim. The coercion finding is
+**unconfirmed by the is-odd maintainer**: it comes from static reading and the repository's own
+tests, not from executing the package or from an accepted upstream bug report.
 
 ---
 

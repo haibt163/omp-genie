@@ -19,7 +19,7 @@ managers, git, or `gh`. It does not edit, commit, push, or open PRs.
 
 ```mermaid
 flowchart TD
-    U["User: /genie [--verify] [focus]"] --> S["Snapshot active tools"]
+    U["User: /genie [focus]"] --> S["Snapshot active tools"]
     S --> R["Set explicit static allowlist + genie_rank"]
     R --> V{"Active set exactly allowed?"}
     V -- no --> F["Restore snapshot; refuse to start"]
@@ -86,7 +86,8 @@ execute project code.
 
 `src/extension.ts` snapshots the exact active set before every run and restores it after:
 
-- terminal `agent_end` (`willContinue` and `awaitingAsyncWork` are false);
+- terminal `agent_end` (`willContinue` and `awaitingAsyncWork` are false), including a user Abort/Esc:
+  OMP closes the run and emits a terminal `agent_end` after the abort unwinds;
 - `sendUserMessage` failure;
 - `session_clear`;
 - `session_before_switch`, `session_before_branch`, `session_before_tree` (the transition is
@@ -94,31 +95,23 @@ execute project code.
 - `session_shutdown`.
 
 The restore uses the snapshot, so a tool the user had enabled is not removed. A `tool_call` guard
-blocks a non-allowlisted tool even if it is somehow invoked. `genie_rank` itself uses `approval:
-"read"` and has no filesystem write path.
-
-### Verification proposal mode
-
-`/genie --verify` uses the same static allowlist. The main model may return at most three
-`verificationCommands` `{ command, purpose }` objects. The report prints them in fenced blocks and
-states that Genie did not execute them.
-
-OMP exposes `tool_call` blocking and approval events, but no extension API to force a normal approval
-prompt when the host was launched with `--auto-approve`. An extension could add its own UI confirmation,
-but that is a second approval mechanism, not OMP's normal one. The implementation therefore stops at a
-proposal and lets the user run the command under their own policy. This is a deliberate fail-closed
-choice, not an execution feature.
+blocks a non-allowlisted tool even if it is somehow invoked; the host-special check is an own-property
+`=== true` test, so inherited names such as `constructor` cannot pass. The same guard blocks `read`,
+`grep`, and `glob` calls whose path is outside the project or matches the credential/secret denylist
+(`.env*`, private keys, `.ssh`/`.aws`/`.gnupg`/`.kube` stores, credential files, build output). A
+`grep` or `glob` result that still names a denied path is replaced with an error notice. `genie_rank`
+itself uses `approval: "read"` and has no filesystem write path.
 
 ## 5. Command behaviour
 
-### `/genie [--verify] [focus]`
+### `/genie [focus]`
 
 - Main session only. Unknown options/focus rejected; no turn starts.
 - `await ctx.waitForIdle()`.
 - Reject a second concurrent Genie run in the same session.
 - Parse focus: empty/all or one of `architecture`, `security`, `performance`, `roadmap`, `tests`,
   `dependencies`.
-- Load `prompts/genie.md` + `prompts/rubric.md`; inject focus and static/verification mode.
+- Load `prompts/genie.md` + `prompts/rubric.md`; inject focus.
 - Snapshot active tools, set the explicit allowlist plus `genie_rank`, read it back, and fail closed
   if anything unexpected remains or `genie_rank` is missing.
 - Send the prompt through `pi.sendUserMessage`. On failure, delete the run and restore.
@@ -283,7 +276,6 @@ At most the top three by final score. The report contains:
 
 - execution mode, OMP version, main model;
 - focus, goals, assumptions, inspected/not-inspected lenses;
-- proposed verification commands in `--verify` mode (not executed);
 - per recommendation: title, classification, evidence status, heuristic score and components,
   citations and checks, why it matters, verification step, exact next prompt, main-model confidence
   (self-assessment), independent judge details or **NOT INDEPENDENTLY JUDGED**, remaining uncertainty,
@@ -352,7 +344,7 @@ follow-up execution, or in-extension verification command execution.
 
 Deterministic (no model):
 
-- candidate validation and limits, including verification-command shape;
+- candidate validation and limits;
 - citation path/range/quote checks, symlink/escape/deny-list cases;
 - secret pattern redaction and false-positive cases;
 - size limits;
@@ -362,15 +354,14 @@ Deterministic (no model):
 - answer-id validation, attribution rejection, endpoint host sanitisation;
 - backend attribution and partial-answer handling;
 - static allowlist parsing, fail-closed activation, tool-call blocking, restoration after
-  completion/continue/failure/switch;
-- verification mode never activating an execution tool;
-- report sanitisation and verification-command section.
+  completion/continue/abort/failure/switch;
+- denied-path blocking and withheld grep/glob results;
+- report sanitisation.
 
 Host/live (opt-in):
 
 - extension loads in `omp` and registers `/genie`, `/genie-run`, `genie_rank`;
 - default static-only run with a marker-writing fixture and `--auto-approve`;
-- verification-proposal run with the same fixture;
 - judge capability probe on 19.2.1;
 - owner acceptance script for a real consent-based judge call (not run in this pass);
 - Genie vs plain-prompt fixture suite.

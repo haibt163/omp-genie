@@ -5,8 +5,7 @@ classification order, and citation checks; this rubric explains what good input 
 
 Default `/genie` is static-only: `read`, `grep`, `glob`, and `genie_rank` are the only project tools.
 Git history, `gh`, shells, package managers, tests, builds, debuggers, subagents, MCP, and extension
-tools are unavailable. `/genie --verify` stays static and additionally asks for exact commands to
-print; Genie does not execute them.
+tools are unavailable.
 
 ## Candidate fields
 
@@ -27,7 +26,6 @@ print; Genie does not execute them.
 | `genericRisk` | 0–1 self-assessment that the advice would apply to almost any repository. |
 | `ownerDecision` | Only for a genuine project-owner choice: a specific question and 2–5 real options. |
 | `whatWouldChangeRanking` | A concrete observation or result that would move this candidate up or down. |
-| `verificationCommands` | Verification-proposal mode only: 0–3 `{ command, purpose }` objects. Single-line commands for the user to run; never executed by Genie. |
 
 ## Evidence standard
 
