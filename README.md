@@ -175,9 +175,11 @@ orchestration, or persistent recommendation caches.
 - **Main provider:** file contents and tool results the main model reads go to your configured main
   provider as in any ordinary OMP turn. Genie does not add a second copy.
 - **TypeSafe Jev:** Jev gets only sanitised observations: project goals, focus, assumptions, and
-  per-observation title, lens, claim, why-it-matters, paths, line ranges, and short quotes. The
-  duplicate pass gets only goals, ids/titles, and lenses. It does not get the conversation, full files,
-  images, system prompts, or exact next prompts. One batch is capped at **32 KiB** after sanitisation.
+  per-observation title, lens, claim, why-it-matters, paths, line ranges, short quotes, and a small
+  verified context window around each citation (at most three lines each side). The duplicate pass
+  gets only goals, ids/titles, and lenses. It does not get the conversation, full files, images,
+  system prompts, or exact next prompts. One batch is capped at **32 KiB** after sanitisation,
+  including context.
 - **Consent:** the Jev call happens only after an affirmative `ctx.ui.confirm` in the interactive TUI.
   Headless, RPC, ACP, and no-UI sessions send nothing and rank in labelled reduced mode. The dialog
   shows the primary provider/model/API and sanitised endpoint host, configured fallback candidates
@@ -211,6 +213,11 @@ if a reusable prompt or a judgment primitive is all you need, those projects may
 - Jev is the **primary ranker** (55 of 100 points): project-specificity, quote support, generic advice,
   actionable-soon, and severity. Checked evidence is 25; the main model keeps 20. See
   [docs/typesafe.md](docs/typesafe.md).
+- Jev also answers a **real-defect** question. A Jev-mode candidate is shown only if it clears every
+  calibrated-abstention threshold: real defect ≥ 0.90, quote support ≥ 0.30, project-specific ≥ 0.50,
+  generic ≤ 0.30, actionable-soon ≥ 0.50. Candidates below the bar are omitted; a run returns up to
+  three, or fewer, or nothing. It does not pad. Thresholds are provisional and tuned on dev fixtures
+  only, not calibrated risk.
 - If Jev is unavailable — no key, no UI/consent, timeout, missing answer id, missing attribution, or a
   same-model-family answer — the run falls back to a **labelled reduced ranking** on checked evidence
   and the main model. No probabilities, usage, or backend are invented.
@@ -264,7 +271,10 @@ packages. It is not a Claude Code extension and makes no Claude compatibility cl
   found Genie+Jev recall@3 **53.3%** vs the plain prompt's **20.0%**, but unsupported-citation rate
   **0% vs 0%** and cost **3.57×** the baseline. It failed 2 of the 3 pre-registered criteria. Genie
   without Jev scored slightly higher recall (57.8%) at higher cost. Genie+Jev is not announced as
-  measurably more useful; the result is mixed/negative. See [docs/evals.md](docs/evals.md).
+  measurably more useful; the result is mixed/negative. A later audit found the v2 clean control
+  contained real defects and the decoys overlapped seeded issues, so the v2 clean-control and
+  precision rows are **not usable**. Exact recall and cost remain. See
+  [docs/evals-v2-audit.md](docs/evals-v2-audit.md) and [docs/evals.md](docs/evals.md).
 - **Platform testing.** Deterministic CI runs on Windows, macOS, and Linux. Full extension runtime was
   exercised on Windows only.
 
