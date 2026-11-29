@@ -107,9 +107,11 @@ The restore uses the snapshot, so a tool the user had enabled is not removed. A 
 blocks a non-allowlisted tool even if it is somehow invoked; the host-special check is an own-property
 `=== true` test, so inherited names such as `constructor` cannot pass. The same guard blocks `read`,
 `grep`, and `glob` calls whose path is outside the project or matches the credential/secret denylist
-(`.env*`, private keys, `.ssh`/`.aws`/`.gnupg`/`.kube` stores, credential files, build output). A
-`grep` or `glob` result that still names a denied path is replaced with an error notice. `genie_rank`
-itself uses `approval: "read"` and has no filesystem write path.
+(`.env*`, private keys, `.ssh`/`.aws`/`.gnupg`/`.kube` stores, credential files, build output).
+Explicit paths are resolved through symlinks/junctions before the call, so an alias into a denied
+directory or outside the project is blocked. A `grep` or `glob` result that still names a denied path
+is replaced with an error notice. `genie_rank` itself uses `approval: "read"` and has no filesystem
+write path.
 
 ## 5. Command behaviour
 

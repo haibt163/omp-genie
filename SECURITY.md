@@ -32,9 +32,10 @@ as `not_inspected` or UNVERIFIED. This is a real evidence loss, stated in every 
 
 In-flight `read`, `grep`, and `glob` calls are checked against the same credential/secret path
 denylist used for citations: `.env*`, private keys, `.ssh`/`.aws`/`.gnupg`/`.kube` stores, credential
-files, and paths outside the project are blocked before the tool runs. A `grep` or `glob` result that
-still names such a path is withheld as an error rather than shown to the main model. This is a
-guardrail, not comprehensive secret detection.
+files, and paths outside the project are blocked before the tool runs. Explicit paths are also
+checked after symlink/junction resolution, so an alias into a denied directory or outside the project
+is blocked. A `grep` or `glob` result that still names such a path is withheld as an error rather than
+shown to the main model. This is a guardrail, not comprehensive secret detection.
 
 ## What Genie accesses
 
