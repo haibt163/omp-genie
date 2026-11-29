@@ -47,6 +47,7 @@ function extractReport(jsonl: string): string | undefined {
 		if (message.role === "assistant") {
 			const marker = text.indexOf("# OMP Genie");
 			if (marker !== -1) assistantReport = text.slice(marker);
+			else if (/(^|\n)#{1,6}\s*(?:\*\*|__)?1[.)]\s+/u.test(text)) assistantReport = text;
 		}
 	}
 	return customReport ?? assistantReport;
@@ -168,7 +169,7 @@ async function main(): Promise<void> {
 				throw new Error(`${label}: omp exited ${outcome.exitCode}\n${outcome.stderr}`);
 			}
 			if (outcome.report === undefined) {
-				throw new Error(`${label}: no Genie report was produced\n${outcome.stderr}`);
+				throw new Error(`${label}: no Genie response was produced\n${outcome.stderr}`);
 			}
 			let markerExists = true;
 			try {

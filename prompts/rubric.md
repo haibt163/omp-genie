@@ -3,7 +3,8 @@
 This file is editable by users. The extension code enforces the limits, scoring formula,
 classification order, and citation checks; this rubric explains what good input looks like.
 
-Default `/genie` is static-only: `read`, `grep`, `glob`, and `genie_rank` are the only project tools.
+Strict mode `/genie --strict` is static-only: `read`, `grep`, `glob`, and `genie_rank` are the only
+project tools. Default `/genie` uses only `read`, `grep`, and `glob` and does not call Jev.
 Git history, `gh`, shells, package managers, tests, builds, debuggers, subagents, MCP, and extension
 tools are unavailable.
 

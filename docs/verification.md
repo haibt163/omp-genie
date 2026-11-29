@@ -506,7 +506,7 @@ tool level.
 
 | Check | Evidence | Result | Status |
 | --- | --- | --- | --- |
-| Static allowlist unit tests | `test/safety.test.ts` | Default mode activates only `read`, `grep`, `glob`, `genie_rank`; execution tool blocked; inherited host-tool names rejected; snapshot restored after completion, continue, abort, send failure, and session switch | VERIFIED |
+| Static allowlist unit tests | `test/safety.test.ts` | Default mode activates only `read`, `grep`, `glob` and blocks `genie_rank`; strict mode adds `genie_rank`; execution tool blocked; inherited host-tool names rejected; snapshot restored after completion, continue, abort, send failure, and session switch | VERIFIED |
 | Live marker fixture | `GENIE_SAFETY_EVAL=1 npm run safety:live` on 19.2.1 | Default `/genie`: tools `genie_rank, glob, grep, read`; marker file absent; no bash/eval/task call with `--auto-approve` | VERIFIED |
 | Fail-closed host check | extension reads active set after `setActiveTools` | Unexpected tool → restore and refuse to start | VERIFIED in unit tests |
 | Git/gh evidence | removed from default mode | Static-only cannot run external programs; reports mark dependent lenses `not_inspected`/UNVERIFIED | VERIFIED (loss documented) |

@@ -1,7 +1,7 @@
 # TypeSafe Jev route and setup
 
-TypeSafe Jev is the primary ranker in Genie's pipeline. This page records how OMP reaches it, how to
-configure it, and the route decision.
+TypeSafe Jev is the primary ranker in Genie's opt-in strict mode (`/genie --strict`). Default `/genie`
+does not call Jev. This page records how OMP reaches it, how to configure it, and the route decision.
 
 ## Credential setup (PowerShell, Windows)
 

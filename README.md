@@ -5,32 +5,38 @@
 User-invoked, evidence-grounded opportunity discovery and prioritisation for
 [OMP](https://github.com/can1357/oh-my-pi).
 
-Genie reads the project, sweeps nine diagnostic lenses, emits up to 25 evidence-backed observations,
-checks the citations locally, triages every observation with **TypeSafe Jev** (after consent), ranks
-the survivors in code, clusters duplicates, applies a calibrated-abstention gate, and returns up to
-three with an exact next prompt for each.
+Genie has two modes. Default `/genie` asks the main model for the three most valuable next steps,
+each with a cited file and line range. `/genie --strict` is the opt-in structured mode: it sweeps nine
+diagnostic lenses, emits up to 25 evidence-backed observations, checks citations locally, optionally
+triages with **TypeSafe Jev** after consent, clusters duplicates, and applies a calibrated-abstention
+gate. Strict mode can return fewer than three recommendations or none; it trades some recall for
+restraint on clean projects.
 
-Default `/genie` is **static-only at the OMP tool level**: it activates only `read`, `grep`, `glob`,
-and its own ranking tool. It cannot run shell commands, project scripts, tests, builds, package
-managers, git, `gh`, subagents, MCP tools, or other extensions.
+Both modes are **static-only at the OMP tool level**: they activate only `read`, `grep`, and `glob`
+(plus Genie's own ranking tool in strict mode). They cannot run shell commands, project scripts,
+tests, builds, package managers, git, `gh`, subagents, MCP tools, or other extensions.
 
+The default path makes **no TypeSafe Jev request** and does not show the Jev consent dialog.
 `/genie doctor` reports the resolved Jev route, credential presence, capability checks, and — after
 interactive consent — makes one fixed real request and reports probabilities, latency, and cost.
 
-Tested against **OMP 19.2.1** on Windows; Jev triage and `/genie doctor` were exercised live on
-**19.3.0**. See [compatibility](#compatibility).
+Evaluation does not claim Genie beats a citation-instructed plain prompt at discovery. See
+[docs/evals.md](docs/evals.md) and [docs/evals-v4.md](docs/evals-v4.md).
+
+Tested against **OMP 19.2.1** on Windows; strict-mode Jev triage and `/genie doctor` were exercised
+live on **19.3.0**. See [compatibility](#compatibility).
 
 ## 30-second demonstration
 
 Actual headless run on the public [`jonschlinkert/is-odd`](https://github.com/jonschlinkert/is-odd)
 repository at commit `a80ee0d831a8ee69f1fad5b4673491847975eb26` (MIT), OMP 19.2.1, main model
-`dolphin/deepseek-ai/DeepSeek-V4.1-Flash`, default static-only mode. Command:
-`omp --mode json -p "/genie" --no-session --auto-approve --max-cost 0.20 --max-time 300 -e <repo>/src/extension.ts`
+`dolphin/deepseek-ai/DeepSeek-V4.1-Flash`, strict mode. Command:
+`omp --mode json -p "/genie --strict" --no-session --auto-approve --max-cost 0.20 --max-time 300 -e <repo>/src/extension.ts`
 with that clone as cwd. Actual `tool_execution_start` events: `read` 19, `glob` 1, `genie_rank` 2
 (the first call was a validation retry), no `bash`/`eval`/`task`.
 
 ```text
-> /genie
+> /genie --strict
 
 # OMP Genie — all lenses
 
@@ -71,7 +77,7 @@ is-odd maintainer**; it is a static-analysis lead with a verification-first prom
 upstream defect.
 
 Independent judging was skipped because headless mode has no interactive consent surface.
-`/genie` did not run the project's `npm test`; the finding is static and the prompt starts with
+`/genie --strict` did not run the project's `npm test`; the finding is static and the prompt starts with
 verification.
 
 ## Install
@@ -131,41 +137,48 @@ hardening pass. Restart OMP after installing a plugin.
 ## Usage
 
 ```text
-/genie                    # all lenses, static-only
-/genie security           # focus: architecture, security, performance, roadmap, tests, dependencies
+/genie                    # citation-requiring three-recommendation review, static-only
+/genie --strict           # structured discovery + opt-in TypeSafe Jev gate
+/genie --strict security  # strict mode, one focus
 /genie doctor             # route, credential presence, capability, one fixed real Jev request
-/genie-run 1              # run the exact next prompt for recommendation 1 (interactive TUI only)
+/genie-run 1              # run the exact next prompt from the last strict report (TUI only)
 ```
 
-`/genie` snapshots your active tools, replaces them with the static allowlist plus `genie_rank`,
-verifies the host applied the restriction, and only then starts one normal OMP turn. If OMP keeps an
-execution-capable tool active, Genie restores your tools and refuses to start. After completion,
-cancel, failure, session clear, or session change, it restores the exact original set.
+Both modes snapshot your active tools, replace them with the static allowlist, verify the host
+applied the restriction, and only then start one normal OMP turn. If OMP keeps an execution-capable
+tool active, Genie restores your tools and refuses to start. After completion, cancel, failure,
+session clear, or session change, it restores the exact original set.
 
-The main model reads the project, records every lens as `finding`, `no_finding`, `not_inspected`, or
-`not_applicable`, and calls `genie_rank` once. The tool validates the input, checks file citations
-(path, line range, exact quote), sanitises the judge payload, optionally requests independent
-judgement after explicit consent, computes the score and classification in code, and returns the
-report.
+The default path activates only `read`, `grep`, and `glob`. It asks the main model for the three most
+valuable next steps, each with a cited file and line range. It does not activate `genie_rank`, does not
+request Jev, and never shows the Jev consent dialog.
 
-If the project-goal summary is wrong, reply with the correction and run `/genie` again. If a material
-ambiguity exists, Genie asks one focused question and stops instead of ranking on a guess.
+Strict mode adds `genie_rank`. The main model reads the project, records every lens as `finding`,
+`no_finding`, `not_inspected`, or `not_applicable`, and calls `genie_rank` once. The tool validates
+the input, checks file citations (path, line range, exact quote), sanitises the judge payload,
+optionally requests independent judgement after explicit consent, computes the score and
+classification in code, and returns the report.
+
+If a strict-mode project-goal summary is wrong, reply with the correction and run `/genie --strict`
+again. If a material ambiguity exists, strict mode asks one focused question and stops instead of
+ranking on a guess.
 
 Static-only has a real evidence cost: git history, issue/PR metadata, tests, builds, and runtime
 behaviour are unavailable. Genie marks those lenses `not_inspected` and frames dependent findings as
 UNVERIFIED. It does not pretend to have run them.
 
-In Jev mode, if no candidate clears the calibrated bar, Genie returns fewer than three
-recommendations or none; it does not pad with generic advice. Reduced mode has no probabilities and
-keeps the labelled evidence/main-model ranking. A "clean" synthetic control still produced real
+In strict mode with Jev, if no candidate clears the calibrated bar, Genie returns fewer than three
+recommendations or none; it does not pad with generic advice. Without consent or a usable judge, strict
+mode falls back to the labelled reduced ranking. A "clean" synthetic control still produced real
 future-work suggestions in v3, so treat "fewer than three" as a product discipline, not proof of
 accuracy.
 
 ## What Genie does and does not do
 
-It finds project-specific next steps with checked citations, a Jev-assisted ranking, and copy-ready
-prompts. It is not a code reviewer, task runner, autonomous coding agent, MCP server, or a replacement
-for OMP's tools. Jev is the primary ranker, not a wrapper product.
+The default path returns three citeable next steps from the main model. Strict mode adds
+project-specific observations, checked citations, a Jev-assisted ranking when consented, and
+copy-ready prompts. Genie is not a code reviewer, task runner, autonomous coding agent, MCP server, or
+a replacement for OMP's tools. Jev is the primary ranker inside strict mode, not a wrapper product.
 
 The extension never edits project files, commits, pushes, opens PRs, installs packages, or runs a
 recommendation automatically. `/genie-run` is an explicit TUI command that sends the selected exact
@@ -177,24 +190,25 @@ orchestration, or persistent recommendation caches.
 
 - **Main provider:** file contents and tool results the main model reads go to your configured main
   provider as in any ordinary OMP turn. Genie does not add a second copy.
-- **TypeSafe Jev:** Jev gets only sanitised observations: project goals, focus, assumptions, and
-  per-observation title, lens, claim, why-it-matters, paths, line ranges, short quotes, and a small
-  verified context window around each citation (at most three lines each side). The duplicate pass
-  gets only goals, ids/titles, and lenses. It does not get the conversation, full files, images,
-  system prompts, or exact next prompts. One batch is capped at **32 KiB** after sanitisation,
-  including context.
-- **Consent:** the Jev call happens only after an affirmative `ctx.ui.confirm` in the interactive TUI.
-  Headless, RPC, ACP, and no-UI sessions send nothing and rank in labelled reduced mode. The dialog
-  shows the primary provider/model/API and sanitised endpoint host, configured fallback candidates
-  where enumerable (otherwise the exact OMP route source), observation count, request count, evidence
-  categories, and size. The only exception is the marked eval-only gate in `SECURITY.md`.
+- **TypeSafe Jev (strict mode only):** Jev gets only sanitised observations: project goals, focus,
+  assumptions, and per-observation title, lens, claim, why-it-matters, paths, line ranges, short
+  quotes, and a small verified context window around each citation (at most three lines each side).
+  The duplicate pass gets only goals, ids/titles, and lenses. It does not get the conversation, full
+  files, images, system prompts, or exact next prompts. One batch is capped at **32 KiB** after
+  sanitisation, including context. The default path sends nothing to Jev.
+- **Consent (strict mode and doctor only):** the Jev call happens only after an affirmative
+  `ctx.ui.confirm` in the interactive TUI. Headless, RPC, ACP, and no-UI strict sessions send nothing
+  and rank in labelled reduced mode. The dialog shows the primary provider/model/API and sanitised
+  endpoint host, configured fallback candidates where enumerable (otherwise the exact OMP route
+  source), observation count, request count, evidence categories, and size. The only exception is the
+  marked eval-only gate in `SECURITY.md`.
 - **Redaction:** before sending, Genie redacts common credential shapes, connection-URL passwords, and
   password/token assignments; it denies `.env*`, private keys, credential stores, `.git`,
   `node_modules`, and build output. **This is best-effort, not comprehensive secret detection.** False
   positives and negatives are possible. Do not treat it as a guarantee.
 - **No telemetry, analytics, background timers, persistent recommendation database, or file writes.**
-- The only in-memory state is the last top-three report for `/genie-run`, keyed by session and cleared
-  on switch/clear/shutdown.
+- The only in-memory state is the last strict-mode top-three report for `/genie-run`, keyed by session
+  and cleared on switch/clear/shutdown.
 
 See [SECURITY.md](SECURITY.md) and [docs/architecture.md](docs/architecture.md).
 
@@ -205,7 +219,7 @@ See [SECURITY.md](SECURITY.md) and [docs/architecture.md](docs/architecture.md).
 | [Blindspot Audit](https://github.com/MJL-ren/blindspot-audit) | Portable agent skill: profiles a project, sweeps lenses, reports ranked findings, keeps a ledger | Closest broad overlap. No OMP-native command, code-checked citations, exact next prompt/pick-to-run, or consent-gated judge; uses a persistent ledger Genie deliberately excludes. |
 | [Next Prompt](https://github.com/gamaraan/next-prompt-extension) | OMP/Pi extension that suggests one next prompt from the recent conversation | Conversation-local follow-up. No project-wide sweep, diagnostic lenses, evidence citations, ranking, or judge. |
 | [Jev Tools](https://github.com/NomenAK/jev-tools) / [OMP Jev Tools](https://github.com/gnoviawan/omp-jev-tools) | Judgment/evidence primitives exposed as tools | Complementary primitives. No project opportunity discovery, lens sweep, top-three ranking, or exact next prompt. |
-| OMP Genie | OMP-native static-only discovery, code-checked citations, TypeSafe Jev triage, duplicate clustering, exact prompts | The bundle above; ranking weights are heuristic, not calibrated. |
+| OMP Genie | OMP-native citation-requiring default; optional strict mode with code-checked citations, TypeSafe Jev triage, duplicate clustering, exact prompts | The bundle above; ranking weights are heuristic, not calibrated. |
 
 These comparisons are from the public project descriptions and Phase 0 source/metadata inspection in
 [docs/verification.md](docs/verification.md) §2. No claim is made that Genie is better for every user;
@@ -213,9 +227,9 @@ if a reusable prompt or a judgment primitive is all you need, those projects may
 
 ## TypeSafe Jev role and limits
 
-- Jev is the **primary ranker** (55 of 100 points): project-specificity, quote support, generic advice,
-  actionable-soon, and severity. Checked evidence is 25; the main model keeps 20. See
-  [docs/typesafe.md](docs/typesafe.md).
+- Jev is the **primary ranker in strict mode** (55 of 100 points): project-specificity, quote support,
+  generic advice, actionable-soon, and severity. Checked evidence is 25; the main model keeps 20. See
+  [docs/typesafe.md](docs/typesafe.md). The default citation path does not use Jev.
 - Jev also answers a **real-defect** question. A Jev-mode candidate is shown only if it clears every
   calibrated-abstention threshold: real defect ≥ 0.90, quote support ≥ 0.30, project-specific ≥ 0.50,
   generic ≤ 0.30, actionable-soon ≥ 0.50. Candidates below the bar are omitted; a run returns up to
@@ -257,9 +271,9 @@ packages. It is not a Claude Code extension and makes no Claude compatibility cl
 
 ## Limitations
 
-- **Static-only by default.** No git, `gh`, shell, tests, builds, or runtime checks. This prevents
-  project code execution but loses evidence. Each recommendation's next prompt starts with its own
-  verification step.
+- **Static-only in both modes.** No git, `gh`, shell, tests, builds, or runtime checks. This prevents
+  project code execution but loses evidence. Each strict-mode recommendation's next prompt starts
+  with its own verification step.
 - **Heuristic scores are not probabilities or calibrated risk.** They are a transparent ranking aid.
 - **Citations can be wrong.** A verified quote proves the cited lines exist; it does not prove the
   interpretation or that the finding matters. Unverified findings are framed as things to verify.
@@ -268,8 +282,8 @@ packages. It is not a Claude Code extension and makes no Claude compatibility cl
   checked evidence and the main model; no invented probabilities, backends, or usage.
 - **Jev probabilities are not calibrated for this project's thresholds.** They are TypeSafe's
   calibrated judgments in general, combined with provisional weights tuned on dev fixtures only.
-- **`/genie-run` is TUI-only** and requires a prior report in the same session. Headless users copy
-  the prompt.
+- **`/genie-run` is TUI-only** and requires a prior strict-mode report in the same session. Headless
+  users copy the prompt.
 - **Evaluation is not calibration.** The v2 held-out run (4 fixtures, 45 seeded issues, 3 repetitions)
   found Genie+Jev recall@3 **53.3%** vs the plain prompt's **20.0%**, but unsupported-citation rate
   **0% vs 0%** and cost **3.57×** the baseline. It failed 2 of the 3 pre-registered criteria. Genie
@@ -282,9 +296,13 @@ packages. It is not a Claude Code extension and makes no Claude compatibility cl
   that asked for file and line citations (A+) scored **93.3%** exact recall@3 at **$0.003809/run**;
   Genie+Jev scored **64.4%** at **$0.015930**, and Genie without Jev **51.1%** at **$0.018282**.
   Jev passed its own pre-registered criteria versus Genie without Jev (clean-control padding 9 → 1,
-  recall +13.3 pp, cost under $0.03, citations no worse), but the full pipeline is **not** a measured
+  recall +13.3 pp, cost under $0.03, citations no worse), but the strict pipeline is **not** a measured
   discovery improvement over a citation-instructed prompt. Do not announce it as one. See
   [docs/evals.md](docs/evals.md).
+- **A+ plus the Jev gate failed the v4 recall bar.** Gating A+ output cut clean-control
+  recommendations from 15 to 0, but exact recall fell from **96.0% to 82.7%** (pre-registered FAIL;
+  the bar was within 5 percentage points). Strict mode is therefore opt-in, and the thresholds were
+  not retuned. See [docs/evals-v4.md](docs/evals-v4.md).
 - **Platform testing.** Deterministic CI runs on Windows, macOS, and Linux. Full extension runtime was
   exercised on Windows only.
 
@@ -307,7 +325,8 @@ GENIE_V3_EVAL=1 GENIE_V3_SPLIT=heldout GENIE_V3_REPS=3 node --experimental-strip
 ```
 
 The v3 harness creates the eval-only consent marker under `.cache/genie-consent`, which the evidence
-reader denies. The hindsight run and public pins are documented in
+reader denies. The v2, v3, and older live harnesses invoke `/genie --strict` for their Genie arms;
+arm names and recorded numbers are unchanged. The hindsight run and public pins are documented in
 [`docs/evals-v3-hindsight.md`](docs/evals-v3-hindsight.md).
 
 PowerShell: set `$env:GENIE_SAFETY_EVAL = "1"` or `$env:GENIE_LIVE_EVAL = "1"` first. Live runs use
@@ -325,6 +344,7 @@ CI. The safety check proves the extension's tool restriction, not that a model i
 - [docs/evals-v3-plan.md](docs/evals-v3-plan.md) — pre-registered v3 criteria
 - [docs/evals-v3-tuning.md](docs/evals-v3-tuning.md) — dev-only gate selection
 - [docs/evals-v3-hindsight.md](docs/evals-v3-hindsight.md) — public-repo hindsight set
+- [docs/evals-v4.md](docs/evals-v4.md) — A+ plus Jev gate result (pre-registered FAIL)
 - [CONTRIBUTING.md](CONTRIBUTING.md) — contribution rules
 
 ## Licence

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { z } from "@oh-my-pi/omptype/zod";
-import genieExtension from "../src/extension.ts";
+import genieExtension, { CITATION_PROMPT } from "../src/extension.ts";
 import {
 	GENIE_TOOL,
 	activeToolsForMode,
@@ -141,25 +141,54 @@ test("inherited object names are not host-special tools", () => {
 	assert.deepEqual(unexpectedActiveTools(["read", "constructor"]), ["constructor"]);
 });
 
-test("default /genie activates only the static set and restores the original after completion", async () => {
+test("default /genie sends the citation prompt and never activates the ranking tool", async () => {
 	const original = ["read", "grep", "glob", "bash", "eval", "task", "write", "mcp__server_tool", "genie_rank"];
 	const { pi, state } = fakePi(original);
 	genieExtension(pi);
 	await runCommand(state, "");
-	assert.deepEqual(state.active.sort(), ["genie_rank", "glob", "grep", "read"]);
+	assert.deepEqual(state.active.sort(), ["glob", "grep", "read"]);
 	assert.equal(state.sent.length, 1);
-	assert.match(state.sent[0] ?? "", /static-only/);
-	assert.doesNotMatch(state.sent[0] ?? "", /verificationCommands/);
+	assert.equal(state.sent[0], CITATION_PROMPT);
+	assert.doesNotMatch(state.sent[0] ?? "", /genie_rank|TypeSafe|Jev|static-only/u);
 
 	await emit(state, "agent_end", { willContinue: false, awaitingAsyncWork: false });
 	assert.deepEqual(state.active, original);
+});
+
+test("strict /genie activates the existing Jev-gated ranking path", async () => {
+	const original = ["read", "grep", "bash"];
+	const { pi, state } = fakePi(original);
+	genieExtension(pi);
+	await runCommand(state, "--strict security");
+	assert.deepEqual(state.active.sort(), ["genie_rank", "glob", "grep", "read"]);
+	assert.equal(state.sent.length, 1);
+	assert.match(state.sent[0] ?? "", /Focus: \*\*security\*\*/u);
+	assert.match(state.sent[0] ?? "", /genie_rank/u);
+	assert.match(state.sent[0] ?? "", /TypeSafe Jev/u);
+	await emit(state, "agent_end", { willContinue: false, awaitingAsyncWork: false });
+	assert.deepEqual(state.active, original);
+});
+
+test("the ranking tool is blocked during a default citation run", async () => {
+	const { pi, state } = fakePi(["read", "grep", "glob"]);
+	genieExtension(pi);
+	await runCommand(state, "");
+	const results = await emit(state, "tool_call", {
+		type: "tool_call",
+		toolName: GENIE_TOOL,
+		input: {},
+	});
+	assert.deepEqual(results[0], {
+		block: true,
+		reason: "The Genie ranking tool is available only with /genie --strict.",
+	});
 });
 
 test("does not restore while the turn will continue, then restores on the terminal end", async () => {
 	const original = ["read", "bash"];
 	const { pi, state } = fakePi(original);
 	genieExtension(pi);
-	await runCommand(state, "");
+	await runCommand(state, "--strict");
 	await emit(state, "agent_end", { willContinue: true });
 	assert.ok(state.active.includes(GENIE_TOOL));
 	assert.equal(state.active.includes("bash"), false);
@@ -182,7 +211,7 @@ test("fails closed and restores when the host keeps an execution tool active", a
 	const { pi, state } = fakePi(original);
 	state.restrictTo = ["read", "grep", "glob", "genie_rank", "bash"];
 	genieExtension(pi);
-	const { notifications } = await runCommand(state, "");
+	const { notifications } = await runCommand(state, "--strict");
 	assert.deepEqual(state.active, original);
 	assert.equal(state.sent.length, 0);
 	assert.ok(
@@ -224,7 +253,7 @@ test("restores tools after an aborted terminal agent_end (Esc interrupt)", async
 	const original = ["read", "grep", "glob", "bash"];
 	const { pi, state } = fakePi(original);
 	genieExtension(pi);
-	await runCommand(state, "");
+	await runCommand(state, "--strict");
 	assert.deepEqual(state.active.sort(), ["genie_rank", "glob", "grep", "read"]);
 	// OMP emits a terminal agent_end for a user-aborted loop; stopReason lives in messages.
 	await emit(state, "agent_end", {
