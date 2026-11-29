@@ -294,6 +294,7 @@ test("blocks read and search on denied, secret, and outside paths", async () => 
 
 test("default /genie blocks .git, .env, .cache, and junction aliases", async t => {
 	const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-genie-denied-"));
+	const outside = await fs.mkdtemp(path.join(os.tmpdir(), "omp-genie-outside-"));
 	try {
 		await fs.mkdir(path.join(cwd, ".git"), { recursive: true });
 		await fs.writeFile(path.join(cwd, ".git/config"), "https://user:fake-token@example.com/repo.git\n");
@@ -302,11 +303,13 @@ test("default /genie blocks .git, .env, .cache, and junction aliases", async t =
 		await fs.writeFile(path.join(cwd, ".cache/secret.txt"), "CACHE_SECRET=FAKE_123\n");
 		await fs.mkdir(path.join(cwd, "src"), { recursive: true });
 		await fs.writeFile(path.join(cwd, "src/index.ts"), "export const ok = 1;\n");
+		await fs.writeFile(path.join(outside, "secret.txt"), "outside\n");
 
 		let linked = true;
 		try {
 			await fs.symlink(path.join(cwd, ".git"), path.join(cwd, "link-git"), "junction");
 			await fs.symlink(path.join(cwd, ".cache"), path.join(cwd, "link-cache"), "junction");
+			await fs.symlink(outside, path.join(cwd, "link-outside"), "junction");
 		} catch {
 			linked = false;
 			t.diagnostic("symlink/junction creation is not permitted on this host");
@@ -337,6 +340,7 @@ test("default /genie blocks .git, .env, .cache, and junction aliases", async t =
 			const aliases: Array<[string, Record<string, unknown>]> = [
 				["read", { path: "link-git/config" }],
 				["read", { path: "link-cache/secret.txt" }],
+				["read", { path: "link-outside/secret.txt" }],
 				["grep", { pattern: "fake", path: "link-git" }],
 				["glob", { pattern: "**/*", path: "link-git" }],
 				["glob", { pattern: "link-git/**" }],
@@ -348,6 +352,10 @@ test("default /genie blocks .git, .env, .cache, and junction aliases", async t =
 			assert.match(
 				(await deniedToolInputReasonResolved("read", { path: "link-git/config" }, cwd)) ?? "",
 				/resolves to a credential/u,
+			);
+			assert.match(
+				(await deniedToolInputReasonResolved("read", { path: "link-outside/secret.txt" }, cwd)) ?? "",
+				/resolves outside/u,
 			);
 		}
 
@@ -368,6 +376,7 @@ test("default /genie blocks .git, .env, .cache, and junction aliases", async t =
 		assert.match(filtered.content?.[0]?.text ?? "", /withheld/u);
 	} finally {
 		await fs.rm(cwd, { recursive: true, force: true });
+		await fs.rm(outside, { recursive: true, force: true });
 	}
 });
 
