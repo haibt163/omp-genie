@@ -53,6 +53,11 @@ GENIE_V3_EVAL=1 GENIE_V3_GROUND_TRUTH=evals/v3/hindsight-ground-truth.json \
 
 ## Results
 
-Filled after the run. The table reports file-level recall (any recommendation citing a changed primary
-source file), line-level recall (overlap with the first changed hunk), and abstention. A negative
-result is reported as negative.
+The first attempt included `node-fetch`. Its A+ run produced no report after 181 s and $0.043188
+under a 180 s / $0.10 cap, and the process tree had to be killed on Windows. `node-fetch` is
+**excluded** from the scored set and reported as an attempted failure. The scored set is the five
+remaining repositories: `body-parser`, `koa`, `query-string`, `six`, `sqlx`.
+
+The table reports file-level recall (any recommendation citing a changed primary source file),
+line-level recall (overlap with the first changed hunk), and abstention. A negative result is
+reported as negative.

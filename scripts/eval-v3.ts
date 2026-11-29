@@ -432,8 +432,9 @@ async function scoreRun(options: {
 		split: options.fixture.split,
 		arm: options.arm.id,
 		repetition: options.repetition,
-		ok: fullText !== "",
+		ok: fullText !== "" && options.exitCode === 0,
 		exitCode: options.exitCode,
+		...(options.exitCode === 0 ? {} : { error: `exit code ${options.exitCode}` }),
 		wallMs: options.wallMs,
 		costUsd: usage.costUsd + jevCostUsd,
 		jevCostUsd,
@@ -502,8 +503,18 @@ async function runArm(fixture: Fixture, arm: Arm, repetition: number): Promise<R
 		});
 		const stdout: Buffer[] = [];
 		const stderr: Buffer[] = [];
+		const killChildTree = (): void => {
+			if (process.platform === "win32" && child.pid !== undefined) {
+				spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+					windowsHide: true,
+					stdio: "ignore",
+				});
+			} else {
+				child.kill("SIGKILL");
+			}
+		};
 		const timer = setTimeout(() => {
-			child.kill("SIGKILL");
+			killChildTree();
 			reject(new Error(`timed out after ${process.env.GENIE_V3_TIMEOUT_MS ?? "420000"}ms`));
 		}, Number(process.env.GENIE_V3_TIMEOUT_MS ?? 420_000));
 		child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
