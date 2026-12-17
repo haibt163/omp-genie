@@ -4,7 +4,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 import { verifyEvidenceItems } from "../src/evidence.ts";
+import { buildEvidenceWindows } from "../src/context.ts";
 import type { EvidenceInput } from "../src/types.ts";
+import { baseCandidate } from "./helpers.ts";
 
 async function withProject(
 	files: Record<string, string | Buffer>,
@@ -120,19 +122,19 @@ test("does not copy or locally verify non-file evidence", async () => {
 	});
 });
 
-test("rejects a symlink that escapes the project", async t => {
+test("rejects a linked directory that escapes the project", async t => {
 	const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-genie-symlink-"));
 	const outside = await fs.mkdtemp(path.join(os.tmpdir(), "omp-genie-outside-"));
 	try {
 		await fs.writeFile(path.join(outside, "secret.txt"), "outside\n");
 		try {
-			await fs.symlink(path.join(outside, "secret.txt"), path.join(cwd, "link.txt"), "file");
+			await fs.symlink(outside, path.join(cwd, "linked"), "junction");
 		} catch {
 			t.skip("symlink creation is not permitted on this host");
 			return;
 		}
 		const summary = await verifyEvidenceItems(
-			[fileEvidence({ path: "link.txt", quote: undefined, startLine: 1, endLine: 1 })],
+			[fileEvidence({ path: "linked/secret.txt", quote: undefined, startLine: 1, endLine: 1 })],
 			cwd,
 		);
 		assert.equal(summary.checks[0]?.check, "outside_project");
@@ -140,4 +142,32 @@ test("rejects a symlink that escapes the project", async t => {
 		await fs.rm(cwd, { recursive: true, force: true });
 		await fs.rm(outside, { recursive: true, force: true });
 	}
+});
+
+test("Jev context checks project containment again after citation verification", async t => {
+	await withProject({ "src/README.md": "Hello project\n", ".cache/README.md": "fixture text\n" }, async cwd => {
+		const evidence = [fileEvidence({ path: "src/README.md", endLine: 1 })];
+		const candidate = baseCandidate({ evidence });
+		const summary = await verifyEvidenceItems(evidence, cwd);
+		assert.equal(summary.quoteCount, 1);
+		await fs.rename(path.join(cwd, "src"), path.join(cwd, "original"));
+		try {
+			await fs.symlink(path.join(cwd, ".cache"), path.join(cwd, "src"), "junction");
+		} catch {
+			t.skip("symlink creation is not permitted on this host");
+			return;
+		}
+		assert.equal((await buildEvidenceWindows(cwd, [candidate], [summary])).size, 0);
+	});
+});
+
+test("Jev context skips a verified quote that no longer matches the cited lines", async () => {
+	await withProject({ "README.md": "Hello project\n" }, async cwd => {
+		const evidence = [fileEvidence({ endLine: 1 })];
+		const candidate = baseCandidate({ evidence });
+		const summary = await verifyEvidenceItems(evidence, cwd);
+		assert.equal(summary.quoteCount, 1);
+		await fs.writeFile(path.join(cwd, "README.md"), "Project documentation changed.\n");
+		assert.equal((await buildEvidenceWindows(cwd, [candidate], [summary])).size, 0);
+	});
 });

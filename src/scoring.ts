@@ -229,16 +229,14 @@ export function dropDuplicateEvaluations(evaluations: CandidateEvaluation[]): Ca
 	const seen = new Map<string, CandidateEvaluation>();
 	const kept: CandidateEvaluation[] = [];
 	for (const evaluation of evaluations) {
-		const key = evaluation.candidate.id;
-		if (seen.has(key)) continue;
-		const duplicateOf = evaluation.duplicateOf;
-		if (duplicateOf !== undefined && seen.has(duplicateOf)) {
-			const original = seen.get(duplicateOf);
-			if (original !== undefined) {
-				original.duplicates = [...(original.duplicates ?? []), evaluation.candidate.id];
-			}
+		const key = evaluation.duplicateOf ?? evaluation.candidate.id;
+		const representative = seen.get(key);
+		if (representative !== undefined) {
+			evaluation.duplicateOf = representative.candidate.id;
+			(representative.duplicates ??= []).push(evaluation.candidate.id);
 			continue;
 		}
+		delete evaluation.duplicateOf;
 		seen.set(key, evaluation);
 		kept.push(evaluation);
 	}

@@ -16,9 +16,8 @@ Both modes are **static-only at the OMP tool level**, not by prompt wording:
 - `bash`, `eval` (Python/JS), `debug`, `task`/subagents, `lsp`, `find`, `web_search`, `write`, `edit`,
   `ast_edit`, `github`, checkpoint/rewind, MCP tools, and every extension tool are excluded.
 - OMP 19.2.1 may add host-managed command tools such as `report_issue`; they do not run project code.
-- After setting the allowlist, Genie reads the active set back. If any unexpected tool remains, or if
-  `genie_rank` remains active in default citation mode, it restores the snapshot and refuses to start.
-  It fails closed rather than claiming protection it does not have.
+- After setting the allowlist, Genie reads the active set back and refuses to start if a required
+  tool is missing or an unexpected tool remains. Genie checks the active set again after restoration.
 - The original set is restored after terminal completion, send failure, session clear, session
   switch/branch/tree (the transition is cancelled if restoration fails), and shutdown. A tool the
   user had already enabled is never removed by the restore.
@@ -62,7 +61,9 @@ provider also sees the Genie prompt, the project goals summary, and the model's 
 The sanitised triage payload contains project goals, focus, assumptions, and per-observation title,
 lens, claim, why-it-matters, evidence (paths, line ranges, short quotes), and a short verified context
 window around each citation (at most three lines each side, 600 characters per window, 1,200 per
-observation). The duplicate pass contains only project goals, observation ids/titles, and lenses.
+observation). Before loading a context window, Genie rechecks that its resolved path is inside the
+project and passes the denylist. The duplicate pass contains only project goals, observation
+ids/titles, and lenses.
 Both exclude the conversation, full files, images, system prompts, and exact next prompts. One batch,
 including context, is capped at 32 KiB; oversize
 input is rejected, not truncated.

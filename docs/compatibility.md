@@ -63,3 +63,17 @@ omp --mode json -p "/genie-canary" --no-session -e scripts/omp-capability-probe.
 
 The manual GitHub Actions capability canary was deleted in this pass without a run. The probe above
 is the supported manual check; it needs no credentials and records the same capability result.
+
+## OMP 19.4.3 scripted runtime check (2026-12-17)
+
+On Windows, `omp --version` returned `omp/19.4.3`. With `GENIE_SAFETY_SCRIPTED=1 npm run safety:live`,
+default `/genie` ran `read` and returned a citation. `/genie --strict` ran `read` and `genie_rank`,
+verified a fixture citation, and returned a labelled reduced report because interactive consent was
+unavailable. Both runs started with `bash` enabled, checked the active set during Genie, restored
+the original set at terminal `agent_end`, and left the fixture execution marker absent with
+`--auto-approve`. OMP exposed the host-managed `report_issue` tool during Genie.
+
+`/genie-canary` with the same local model and isolated state passed the import, settings, resolution,
+method, primary model, and answer-shape checks. It declined the judge route because the fixture's
+fallback resolved to the active model family. Actual TypeSafe transport and interactive consent on
+19.4.3 remain unverified. The adapter still labels 19.4.3 **UNTESTED OMP VERSION**.

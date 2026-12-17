@@ -26,6 +26,7 @@ interface FakeState {
 	commands: Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>;
 	handlers: Map<string, Array<(event: unknown, ctx: unknown) => unknown>>;
 	restrictTo?: string[];
+	restoreTo?: string[];
 	restoreError?: boolean;
 	sendError?: Error;
 	notifications: Array<{ message: string; kind?: string }>;
@@ -63,7 +64,7 @@ function fakePi(initial: string[]): { pi: ExtensionAPI; state: FakeState } {
 		setActiveTools: async (names: string[]) => {
 			calls += 1;
 			if (calls > 1 && state.restoreError === true) throw new Error("restore failed");
-			state.active = [...(calls === 1 && state.restrictTo !== undefined ? state.restrictTo : names)];
+			state.active = [...((calls === 1 ? state.restrictTo : state.restoreTo) ?? names)];
 		},
 		sendUserMessage: async (text: string) => {
 			if (state.sendError !== undefined) throw state.sendError;
@@ -221,6 +222,51 @@ test("fails closed and restores when the host keeps an execution tool active", a
 	assert.ok(
 		notifications.some(notification => notification.message.includes("execution-capable tools")),
 	);
+});
+
+test("fails closed when the host silently drops a required static tool", async () => {
+	const original = ["read", "bash"];
+	const { pi, state } = fakePi(original);
+	state.restrictTo = ["grep", "glob"];
+	genieExtension(pi);
+	const { notifications } = await runCommand(state, "");
+	assert.deepEqual(state.sent, []);
+	assert.deepEqual(state.active, original);
+	assert.ok(notifications.some(notification => notification.message.includes("read")));
+});
+
+test("a session transition refuses to proceed when the host silently drops restored tools", async () => {
+	const { pi, state } = fakePi(["read", "bash"]);
+	genieExtension(pi);
+	await runCommand(state, "");
+	state.restoreTo = ["read"];
+	assert.deepEqual(await emit(state, "session_before_switch", {}), [{ cancel: true }]);
+	state.restoreTo = undefined;
+	assert.deepEqual(await emit(state, "session_before_switch", {}), [undefined]);
+	assert.deepEqual(state.active, ["read", "bash"]);
+});
+
+test("a session transition retries restoration after a failed tool restriction", async () => {
+	const original = ["read", "bash"];
+	const { pi, state } = fakePi(original);
+	state.restrictTo = ["read", "glob"];
+	state.restoreTo = ["read"];
+	genieExtension(pi);
+	await runCommand(state, "");
+	assert.deepEqual(state.sent, []);
+	state.restoreTo = undefined;
+	assert.deepEqual(await emit(state, "session_before_switch", {}), [undefined]);
+	assert.deepEqual(state.active, original);
+});
+
+test("overlapping commands in one session keep the first tool snapshot", async () => {
+	const original = ["read", "bash"];
+	const { pi, state } = fakePi(original);
+	genieExtension(pi);
+	await Promise.all([runCommand(state, ""), runCommand(state, "")]);
+	assert.deepEqual(state.sent, [CITATION_PROMPT]);
+	await emit(state, "agent_end", { willContinue: false });
+	assert.deepEqual(state.active, original);
 });
 
 test("blocks an execution tool even if it is invoked during a static run", async () => {

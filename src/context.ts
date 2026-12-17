@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { MAX_FILE_BYTES, isDeniedRelativePath } from "./evidence.ts";
+import { citationMatchesQuote, MAX_FILE_BYTES, isDeniedRelativePath, resolveProjectRealPath } from "./evidence.ts";
 import { sanitizeText } from "./sanitize.ts";
 import type { CandidateInput, EvidenceSummary } from "./types.ts";
 
@@ -56,20 +56,21 @@ export async function buildEvidenceWindows(
 			const absolute = path.resolve(cwd, item.path);
 			const relative = insideProject(cwd, absolute);
 			if (relative === undefined || isDeniedRelativePath(relative)) continue;
-			let size: number;
-			try {
-				size = (await fs.stat(absolute)).size;
-			} catch {
-				continue;
-			}
-			if (size > MAX_FILE_BYTES) continue;
 			let text: string;
 			try {
-				text = await fs.readFile(absolute, "utf8");
+				const target = await resolveProjectRealPath(cwd, absolute);
+				if (isDeniedRelativePath(target.relative)) continue;
+				const stat = await fs.stat(target.real);
+				if (!stat.isFile() || stat.size > MAX_FILE_BYTES) continue;
+				const buffer = await fs.readFile(target.real);
+				if (buffer.byteLength > MAX_FILE_BYTES || buffer.includes(0)) continue;
+				text = buffer.toString("utf8");
 			} catch {
 				continue;
 			}
 			const lines = text.split(/\r?\n/u);
+			if (item.endLine > lines.length) continue;
+			if (item.quote !== undefined && !citationMatchesQuote(lines, item.startLine, item.endLine, item.quote)) continue;
 			const startLine = Math.max(1, item.startLine - CONTEXT_WINDOW_LINES);
 			const endLine = Math.min(lines.length, item.endLine + CONTEXT_WINDOW_LINES);
 			if (startLine > endLine) continue;

@@ -129,6 +129,68 @@ test("throws rather than returning partial answers", async () => {
 	await assert.rejects(runJevTriage(probe, input, undefined), /incomplete_judgment/u);
 });
 
+test("rejects invalid severity probabilities before scoring", async () => {
+	const input = baseInput({ candidates: [baseCandidate({ id: "a" })] });
+	const probe = fakeProbe(["a"]);
+	const judgeHandle = probe.judge;
+	const withCandidate = judgeHandle?.withCandidate;
+	assert.ok(judgeHandle && withCandidate);
+	judgeHandle.withCandidate = (run, options) => withCandidate((judge, kind) => run({
+		judge: async (request, judgeOptions) => {
+			const raw = await judge.judge(request, judgeOptions);
+			assert.ok(raw.answers && typeof raw.answers === "object");
+			return { ...raw, answers: { ...raw.answers, a_severity: { type: "choice", choice: "critical", probabilities: { critical: 10 } } } };
+		},
+	}, kind), options);
+	await assert.rejects(runJevTriage(probe, input, undefined), /incomplete_judgment: .*a_severity/u);
+});
+
+test("rejects missing or malformed duplicate answers before reporting all IDs validated", async () => {
+	const input = baseInput({ candidates: [baseCandidate({ id: "a" }), baseCandidate({ id: "b" })] });
+	const probe = fakeProbe(["a", "b"]);
+	const judgeHandle = probe.judge;
+	const withCandidate = judgeHandle?.withCandidate;
+	assert.ok(judgeHandle && withCandidate);
+	for (const duplicateAnswer of [
+		undefined,
+		{ type: "choice", choice: "unknown", probabilities: { unknown: 1 } },
+		{ type: "choice", choice: "none", probabilities: {} },
+		{ type: "choice", choice: "a", probabilities: { a: Number.NaN } },
+	]) {
+		judgeHandle.withCandidate = (run, options) => withCandidate((judge, kind) => run({
+			judge: (request, judgeOptions) => "b_duplicate_of" in request.questions
+				? Promise.resolve({
+					api: "typesafe",
+					provider: "typesafe",
+					model: "jev-1.14.0",
+					answers: duplicateAnswer === undefined ? {} : { b_duplicate_of: duplicateAnswer },
+				})
+				: judge.judge(request, judgeOptions),
+		}, kind), options);
+		await assert.rejects(runJevTriage(probe, input, undefined), /incomplete_judgment: .*b_duplicate_of/u);
+	}
+});
+
+test("rejects a different backend or route kind during duplicate checking", async () => {
+	const input = baseInput({ candidates: [baseCandidate({ id: "a" }), baseCandidate({ id: "b" })] });
+	const probe = fakeProbe(["a", "b"]);
+	const judgeHandle = probe.judge;
+	const withCandidate = judgeHandle?.withCandidate;
+	assert.ok(judgeHandle && withCandidate);
+	for (const [provider, duplicateKind] of [["fallback", "native"], ["typesafe", "text"]] as const) {
+		let calls = 0;
+		judgeHandle.withCandidate = (run, options) => withCandidate((judge, kind) => {
+			calls += 1;
+			if (calls === 1) return run(judge, kind);
+			return run({
+				judge: async (request, judgeOptions) => ({ ...await judge.judge(request, judgeOptions), provider }),
+			}, duplicateKind);
+		}, options);
+		await assert.rejects(runJevTriage(probe, input, undefined), /mixed_judgment_attribution/u);
+		assert.equal(calls, 2);
+	}
+});
+
 test("eval consent requires both the environment flag and a marked temp fixture", async () => {
 	const outside = path.join(process.cwd(), "not-a-fixture");
 	assert.equal(evalConsentGranted(outside), false);

@@ -47,19 +47,41 @@ test("degrades without calling the judge in headless mode", async () => {
 test("degrades when consent is declined", async () => {
 	await withProject(async cwd => {
 		const { ctx, ui } = fakeContext({ cwd, confirmResult: false });
-		let judged = false;
+		let probed = false;
 		const probe = fakeProbe(["c1"]);
+		const judgeHandle = probe.judge;
+		assert.ok(judgeHandle);
+		let judgeCalls = 0;
+		judgeHandle.withCandidate = async () => {
+			judgeCalls += 1;
+			throw new Error("declined judge request");
+		};
 		const result = await rankCandidates(structuredClone(baseInput()), ctx, undefined, {
 			version: "19.2.1",
 			probeJudge: async () => {
-				judged = true;
+				probed = true;
 				return probe;
 			},
 		});
 		assert.equal(result.ok, true);
-		assert.equal(judged, true);
+		assert.equal(probed, true);
+		assert.equal(judgeCalls, 0);
 		assert.equal(ui.confirmCalls, 1);
 		assert.match(result.report, /consent declined/u);
+		assert.match(result.report, /TypeSafe Jev:\*\* reduced mode/u);
+	});
+});
+
+test("degrades without asking for consent when no judge route is available", async () => {
+	await withProject(async cwd => {
+		const { ctx, ui } = fakeContext({ cwd });
+		const result = await rankCandidates(baseInput(), ctx, undefined, options({
+			available: false,
+			reason: "no judge model is available",
+		}));
+		assert.equal(result.ok, true);
+		assert.equal(ui.confirmCalls, 0);
+		assert.match(result.report, /no judge model is available/u);
 		assert.match(result.report, /TypeSafe Jev:\*\* reduced mode/u);
 	});
 });
@@ -70,6 +92,9 @@ test("reports the actual backend after affirmative consent", async () => {
 		const result = await rankCandidates(structuredClone(baseInput()), ctx, undefined, options());
 		assert.equal(result.ok, true);
 		assert.equal(ui.confirmCalls, 1);
+		assert.match(ui.confirmMessage ?? "", /1 Genie judge call/u);
+		assert.match(ui.confirmMessage ?? "", /OMP may split or retry/u);
+		assert.match(ui.confirmMessage ?? "", /surrounding source context/u);
 		assert.match(result.report, /TypeSafe Jev triage used/u);
 		assert.match(result.report, /typesafe/u);
 		assert.match(result.report, /Real defect/u);
@@ -84,6 +109,97 @@ test("reports the actual backend after affirmative consent", async () => {
 		assert.equal(typeof gate, "object");
 		assert.equal(gate?.abstained, false);
 		assert.equal(gate?.cleared, 1);
+	});
+});
+
+test("omits excluded file citations from the additional judge payload", async () => {
+	await withProject(async cwd => {
+		const { ctx } = fakeContext({ cwd });
+		const probe = fakeProbe(["c1"]);
+		const judgeHandle = probe.judge;
+		const withCandidate = judgeHandle?.withCandidate;
+		assert.ok(judgeHandle && withCandidate);
+		let state = "";
+		judgeHandle.withCandidate = (run, judgeOptions) => withCandidate((judge, kind) => run({
+			judge: (request, callOptions) => {
+				state = JSON.stringify(request.state);
+				return judge.judge(request, callOptions);
+			},
+		}, kind), judgeOptions);
+		const candidate = baseCandidate();
+		candidate.evidence.push({ kind: "file", path: ".env", startLine: 1, endLine: 1, quote: "excluded fixture text" });
+		const result = await rankCandidates(baseInput({ candidates: [candidate] }), ctx, undefined, options(probe));
+		assert.equal(result.ok, true);
+		assert.match(state, /README\.md/u);
+		assert.doesNotMatch(state, /\.env|excluded fixture text/u);
+	});
+});
+
+test("returns cancellation before checking the judge for a pre-aborted ranking", async () => {
+	await withProject(async cwd => {
+		const { ctx, ui } = fakeContext({ cwd });
+		let probes = 0;
+		const result = await rankCandidates(baseInput(), ctx, AbortSignal.abort(), {
+			version: "19.2.1",
+			probeJudge: async () => {
+				probes += 1;
+				return fakeProbe(["c1"]);
+			},
+		});
+		assert.equal(result.ok, false);
+		assert.equal(result.stored, undefined);
+		assert.equal(result.details.error, "cancelled");
+		assert.equal(probes, 0);
+		assert.equal(ui.confirmCalls, 0);
+	});
+});
+
+test("cancellation while awaiting consent prevents the judge request", async () => {
+	await withProject(async cwd => {
+		const { ctx } = fakeContext({ cwd });
+		const controller = new AbortController();
+		ctx.ui.confirm = async (_title, _message, dialogOptions) => {
+			assert.equal(dialogOptions?.signal, controller.signal);
+			controller.abort();
+			return true;
+		};
+		const probe = fakeProbe(["c1"]);
+		const judgeHandle = probe.judge;
+		assert.ok(judgeHandle);
+		let judgeCalls = 0;
+		judgeHandle.withCandidate = async () => {
+			judgeCalls += 1;
+			throw new Error("cancelled judge request");
+		};
+		const result = await rankCandidates(baseInput(), ctx, controller.signal, options(probe));
+		assert.equal(result.ok, false);
+		assert.equal(result.stored, undefined);
+		assert.equal(result.details.error, "cancelled");
+		assert.equal(judgeCalls, 0);
+	});
+});
+
+test("cancellation during triage stops later requests and returns no report", async () => {
+	await withProject(async cwd => {
+		const { ctx } = fakeContext({ cwd });
+		const controller = new AbortController();
+		const probe = fakeProbe(["a", "b"]);
+		const judgeHandle = probe.judge;
+		const withCandidate = judgeHandle?.withCandidate;
+		assert.ok(judgeHandle && withCandidate);
+		let calls = 0;
+		judgeHandle.withCandidate = async (run, judgeOptions) => {
+			calls += 1;
+			const response = await withCandidate(run, judgeOptions);
+			controller.abort();
+			return response;
+		};
+		const input = baseInput({ candidates: [baseCandidate({ id: "a" }), baseCandidate({ id: "b" })] });
+		const result = await rankCandidates(input, ctx, controller.signal, options(probe));
+		assert.equal(result.ok, false);
+		assert.equal(result.stored, undefined);
+		assert.equal(result.details.error, "cancelled");
+		assert.equal(calls, 1);
 	});
 });
 

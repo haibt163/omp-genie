@@ -1,7 +1,7 @@
 import type { EvidenceWindow } from "./context.ts";
 import { isRecord } from "./guards.ts";
 import { redactDeep } from "./sanitize.ts";
-import type { JudgeModelInfo, JudgeProbe } from "./judge.ts";
+import type { JudgeProbe } from "./judge.ts";
 import type { CandidateInput, GenieInput, JevObservationAnswers } from "./types.ts";
 
 /** Observations per Jev request. Keeps each state small and each batch under the per-question context. */
@@ -30,12 +30,7 @@ interface RawResult {
 	usage?: unknown;
 }
 
-interface CandidateJudge {
-	judge(
-		request: { state: unknown; questions: Record<string, unknown> },
-		options?: { signal?: AbortSignal },
-	): Promise<RawResult>;
-}
+type JevBackend = Pick<JevTriageResult, "api" | "provider" | "model" | "kind">;
 
 function chunk<T>(items: readonly T[], size: number): T[][] {
 	const chunks: T[][] = [];
@@ -205,14 +200,19 @@ function readSeverity(answers: Record<string, unknown>, id: string): { severity:
 		throw new Error(`incomplete_judgment: invalid ${id}`);
 	}
 	const choice = answer.choice;
-	const weight = SEVERITY_WEIGHTS[choice];
-	if (weight === undefined) throw new Error(`incomplete_judgment: unknown severity ${choice}`);
+	if (!Object.hasOwn(SEVERITY_WEIGHTS, choice) || !Object.hasOwn(answer.probabilities, choice)) {
+		throw new Error(`incomplete_judgment: invalid choice for ${id}`);
+	}
 	let expected = 0;
 	for (const [label, probability] of Object.entries(answer.probabilities)) {
-		if (typeof probability !== "number" || !Number.isFinite(probability)) continue;
+		if (!Object.hasOwn(SEVERITY_WEIGHTS, label) || typeof probability !== "number" ||
+			!Number.isFinite(probability) || probability < 0 || probability > 1) {
+			throw new Error(`incomplete_judgment: invalid probability for ${id}`);
+		}
 		expected += (SEVERITY_WEIGHTS[label] ?? 0) * probability;
 	}
-	return { severity: expected, choice };
+	if (expected > 1 + Number.EPSILON) throw new Error(`incomplete_judgment: invalid weighted severity for ${id}`);
+	return { severity: Math.min(expected, 1), choice };
 }
 
 function readUsage(raw: unknown): { input: number; output: number; total: number; costUsd?: number } | undefined {
@@ -253,10 +253,16 @@ async function oneCall(
 	if (!probe.available || probe.judge === undefined) throw new Error("judge unavailable");
 	const timeout = AbortSignal.timeout(JEV_TIMEOUT_MS);
 	const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
+	combined.throwIfAborted();
 	const request = { state: redactDeep(state), questions: redactDeep(questions) };
+	const stateBytes = Buffer.byteLength(JSON.stringify(request.state), "utf8");
+	if (stateBytes > JEV_STATE_LIMIT_BYTES) {
+		throw new Error(`state_too_large: one sanitised Jev state is ${stateBytes} bytes; the limit is ${JEV_STATE_LIMIT_BYTES}`);
+	}
 	if (typeof probe.judge.withCandidate === "function") {
 		return probe.judge.withCandidate(async (candidateJudge, kind) => {
-			const raw = await (candidateJudge as CandidateJudge).judge(request, { signal: combined });
+			combined.throwIfAborted();
+			const raw = await candidateJudge.judge(request, { signal: combined });
 			return { raw, kind };
 		}, { signal: combined });
 	}
@@ -267,12 +273,13 @@ async function oneCall(
 	throw new Error("judge API shape is incompatible");
 }
 
-function attribution(raw: RawResult): { api: string; provider: string; model: string } {
+function attribution(raw: RawResult, callKind: string): JevBackend {
 	const api = typeof raw.api === "string" ? raw.api.trim() : "";
 	const provider = typeof raw.provider === "string" ? raw.provider.trim() : "";
 	const model = typeof raw.model === "string" ? raw.model.trim() : "";
 	if (api === "" || provider === "" || model === "") throw new Error("unattributed_judgment");
-	return { api, provider, model };
+	const kind = callKind === "native" ? "native" : callKind === "text" || callKind === "local" ? "prompted" : "unknown";
+	return { api, provider, model, kind };
 }
 
 function unionFind(ids: readonly string[]): {
@@ -312,15 +319,21 @@ function duplicateLinks(
 	for (let index = 1; index < observations.length; index += 1) {
 		const observation = observations[index];
 		if (observation === undefined) continue;
-		const answer = answers[`${observation.id}_duplicate_of`];
-		if (!isRecord(answer) || answer.type !== "choice" || typeof answer.choice !== "string") continue;
-		if (answer.choice === "none") continue;
-		const probabilities = isRecord(answer.probabilities) ? (answer.probabilities as Record<string, unknown>) : {};
-		const rawProbability = probabilities[answer.choice];
-		const probability = typeof rawProbability === "number" ? rawProbability : 0;
-		if (probability < 0.6) continue;
-		if (!observations.slice(0, index).some(candidate => candidate.id === answer.choice)) continue;
-		links.push([answer.choice, observation.id]);
+		const id = `${observation.id}_duplicate_of`;
+		const answer = answers[id];
+		if (!isRecord(answer) || answer.type !== "choice" || typeof answer.choice !== "string" || !isRecord(answer.probabilities)) {
+			throw new Error(`incomplete_judgment: invalid ${id}`);
+		}
+		const choice = answer.choice;
+		const probability = answer.probabilities[choice];
+		if (typeof probability !== "number" || !Number.isFinite(probability) || probability < 0 || probability > 1) {
+			throw new Error(`incomplete_judgment: invalid probability for ${id}`);
+		}
+		if (choice === "none") continue;
+		if (!observations.slice(0, index).some(candidate => candidate.id === choice)) {
+			throw new Error(`incomplete_judgment: invalid choice for ${id}`);
+		}
+		if (probability >= 0.6) links.push([choice, observation.id]);
 	}
 	return links;
 }
@@ -383,47 +396,34 @@ export async function runJevTriage(
 	windows?: ReadonlyMap<string, EvidenceWindow[]>,
 ): Promise<JevTriageResult> {
 	const observations = input.candidates;
-	if (observations.length === 0) {
-		return {
-			answers: new Map(),
-			clusters: [],
-			api: "",
-			provider: "",
-			model: "",
-			kind: "unknown",
-			usage: { input: 0, output: 0, total: 0 },
-			answerIds: [],
-			requests: 0,
-		};
-	}
 	const answers = new Map<string, JevObservationAnswers>();
 	let usage: JevTriageResult["usage"] | undefined;
-	let api = "";
-	let provider = "";
-	let model = "";
-	let kind: JevTriageResult["kind"] = "unknown";
+	let backend: JevBackend | undefined;
 	let requests = 0;
 	const answerIds: string[] = [];
+	const recordCall = (raw: RawResult, callKind: string): void => {
+		signal?.throwIfAborted();
+		const current = attribution(raw, callKind);
+		if (backend !== undefined && (
+			backend.provider !== current.provider || backend.model !== current.model ||
+			backend.api !== current.api || backend.kind !== current.kind
+		)) {
+			throw new Error("mixed_judgment_attribution: Jev requests returned different backends or route kinds");
+		}
+		backend = current;
+		requests += 1;
+		usage = addUsage(usage, readUsage(raw.usage));
+	};
 
 	for (const batch of chunk(observations, JEV_CHUNK_OBSERVATIONS)) {
 		const state = buildTriageState(input, batch, windows);
-		const stateBytes = Buffer.byteLength(JSON.stringify(state), "utf8");
-		if (stateBytes > JEV_STATE_LIMIT_BYTES) {
-			throw new Error(`state_too_large: one sanitised Jev batch is ${stateBytes} bytes; the limit is ${JEV_STATE_LIMIT_BYTES}`);
-		}
 		const { raw, kind: callKind } = await oneCall(
 			probe,
 			state,
 			buildTriageQuestions(batch),
 			signal,
 		);
-		requests += 1;
-		const attributionValue = attribution(raw);
-		api = attributionValue.api;
-		provider = attributionValue.provider;
-		model = attributionValue.model;
-		kind = callKind === "native" ? "native" : callKind === "text" || callKind === "local" ? "prompted" : "unknown";
-		usage = addUsage(usage, readUsage(raw.usage));
+		recordCall(raw, callKind);
 		if (!isRecord(raw.answers)) throw new Error("incomplete_judgment");
 		for (const observation of batch) {
 			const answersFor = raw.answers;
@@ -453,38 +453,19 @@ export async function runJevTriage(
 		}
 	}
 
-	const duplicate =
-		observations.length > 1
-			? await oneCall(
-					probe,
-					buildDuplicateState(input, observations),
-					buildDuplicateQuestions(observations),
-					signal,
-				)
-			: undefined;
-	if (duplicate !== undefined) {
-		requests += 1;
-		const duplicateAttribution = attribution(duplicate.raw);
-		api = duplicateAttribution.api;
-		provider = duplicateAttribution.provider;
-		model = duplicateAttribution.model;
-		usage = addUsage(usage, readUsage(duplicate.raw.usage));
-		if (!isRecord(duplicate.raw.answers)) throw new Error("incomplete_judgment");
-	}
-	const links = duplicate === undefined || !isRecord(duplicate.raw.answers) ? [] : duplicateLinks(duplicate.raw.answers, observations);
 	const sets = unionFind(observations.map(observation => observation.id));
-	for (const [left, right] of links) sets.union(left, right);
-	for (let index = 1; index < observations.length; index += 1) {
-		const id = observations[index]?.id;
-		if (id !== undefined) answerIds.push(`${id}_duplicate_of`);
+	if (observations.length > 1) {
+		const questions = buildDuplicateQuestions(observations);
+		const { raw, kind } = await oneCall(probe, buildDuplicateState(input, observations), questions, signal);
+		recordCall(raw, kind);
+		if (!isRecord(raw.answers)) throw new Error("incomplete_judgment");
+		for (const [left, right] of duplicateLinks(raw.answers, observations)) sets.union(left, right);
+		answerIds.push(...Object.keys(questions));
 	}
 	return {
 		answers,
 		clusters: sets.clusters(),
-		api,
-		provider,
-		model,
-		kind,
+		...(backend ?? { api: "", provider: "", model: "", kind: "unknown" }),
 		usage: usage ?? { input: 0, output: 0, total: 0 },
 		answerIds,
 		requests,
