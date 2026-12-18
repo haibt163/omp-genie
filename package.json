@@ -23,7 +23,7 @@
 		"@oh-my-pi/pi-coding-agent": ">=19.2.1 <20"
 	},
 	"devDependencies": {
-		"@oh-my-pi/pi-coding-agent": "19.2.1",
+		"@oh-my-pi/pi-coding-agent": "19.4.3",
 		"@types/node": "^22.10.0",
 		"typescript": "^5.7.0"
 	},
