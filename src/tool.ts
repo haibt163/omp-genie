@@ -1,14 +1,15 @@
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { buildEvidenceWindows } from "./context.ts";
-import { verifyAllEvidence } from "./evidence.ts";
+import { isDeniedRelativePath, verifyAllEvidence } from "./evidence.ts";
 import {
 	FALLBACK_SOURCE,
 	judgeDestination,
+	judgeIndependenceFailure,
 	probeJudge as defaultProbeJudge,
 	type JudgeModelInfo,
 	type JudgeProbe,
 } from "./judge.ts";
-import { buildTriageState, JEV_STATE_LIMIT_BYTES, runJevTriage, type JevTriageResult } from "./jev.ts";
+import { buildDuplicateState, buildTriageState, JEV_CHUNK_OBSERVATIONS, JEV_STATE_LIMIT_BYTES, prepareJevState, runJevTriage, type JevTriageResult } from "./jev.ts";
 import { evalConsentGranted } from "./eval-consent.ts";
 import { formatReport, storedReport } from "./report.ts";
 import {
@@ -48,6 +49,10 @@ function degraded(reason: string): JudgeOutcome {
 	return { status: "degraded", route: "reduced", reason };
 }
 
+function cancelledRanking(): RankingResult {
+	return { ok: false, report: "OMP Genie ranking was cancelled.", details: { error: "cancelled" } };
+}
+
 function sameJudgeRoute(left: JudgeModelInfo, right: JudgeModelInfo): boolean {
 	return (
 		left.provider === right.provider &&
@@ -57,7 +62,7 @@ function sameJudgeRoute(left: JudgeModelInfo, right: JudgeModelInfo): boolean {
 	);
 }
 
-function consentMessage(input: GenieInput, probe: JudgeProbe, bytes: number, requests: number): string {
+function consentMessage(input: GenieInput, probe: JudgeProbe, requests: number): string {
 	const destination = probe.primary === undefined ? "unknown" : judgeDestination(probe.primary);
 	const lines = [
 		"OMP Genie will send sanitised project observations to TypeSafe Jev through OMP's configured judge route.",
@@ -84,9 +89,8 @@ function consentMessage(input: GenieInput, probe: JudgeProbe, bytes: number, req
 	}
 	lines.push(
 		"",
-		`Observations: ${input.candidates.length}, one Jev triage batch per up to 8 observations (${requests} request(s)).`,
-		`Payload: project goals, focus, assumptions, titles, claims, and paths/line ranges/short redacted quotes (about ${bytes} bytes total across batches).`,
-		"Categories: project goals, lens-level observation text, file paths, line ranges, redacted evidence quotes.",
+		`${input.candidates.length} observations, ${requests} Genie judge call${requests === 1 ? "" : "s"} including any duplicate check. OMP may split or retry provider requests.`,
+		"Payload: project goals, focus, assumptions, titles, claims, why they matter, paths, line ranges, redacted quotes, and short surrounding source context. Each Genie call caps its evidence state at 32 KiB.",
 		"No conversation, full files, images, system prompts, or exact next prompts are sent.",
 		"Redaction is best-effort; secrets may remain. TypeSafe documents that it does not train on customer requests.",
 		"",
@@ -213,6 +217,8 @@ export async function rankCandidates(
 	signal: AbortSignal | undefined,
 	options: RankOptions,
 ): Promise<RankingResult> {
+	const isCancelled = () => signal?.aborted === true;
+	if (isCancelled()) return cancelledRanking();
 	if (ctx.agent.kind !== "main") {
 		return {
 			ok: false,
@@ -230,13 +236,14 @@ export async function rankCandidates(
 	try {
 		summaries = await verifyAllEvidence(input.candidates, ctx.cwd);
 	} catch {
+		if (isCancelled()) return cancelledRanking();
 		return {
 			ok: false,
 			report: "OMP Genie could not check citations against the project. No report was produced.",
 			details: { error: "citation_check_failed" },
 		};
 	}
-	const windows = await buildEvidenceWindows(ctx.cwd, input.candidates, summaries);
+	if (isCancelled()) return cancelledRanking();
 
 	let outcome = degraded(
 		interactive
@@ -244,45 +251,72 @@ export async function rankCandidates(
 			: "interactive consent is unavailable in this host mode; nothing was sent to TypeSafe",
 	);
 
-	if (input.candidates.length > 0 && (interactive || evalConsent)) {
+	if (input.candidates.length > 0 && (interactive || evalConsent) && ctx.model === undefined) {
+		outcome = degraded("the active model is unavailable; independence could not be established; nothing was sent to TypeSafe");
+	} else if (input.candidates.length > 0 && (interactive || evalConsent)) {
 		let probe: JudgeProbe;
 		try {
 			probe = await (options.probeJudge ?? defaultProbeJudge)(ctx, options.version);
 		} catch {
 			probe = { available: false, reason: "judge capability check failed" };
 		}
+		if (isCancelled()) return cancelledRanking();
 		if (!probe.available) {
 			outcome = degraded(
 				`${probe.reason ?? "TypeSafe Jev is unavailable"}; reduced ranking uses checked evidence and the main model only`,
 			);
 		} else {
-			const sampleStateBytes = Buffer.byteLength(
-				JSON.stringify(buildTriageState(input, input.candidates.slice(0, 8), windows)),
-				"utf8",
-			);
-			if (sampleStateBytes > MAX_JEV_STATE_BYTES) {
+			const windows = await buildEvidenceWindows(ctx.cwd, input.candidates, summaries);
+			if (isCancelled()) return cancelledRanking();
+			const judgeInput = {
+				...input,
+				candidates: input.candidates.map((candidate, index) => ({
+					...candidate,
+					evidence: candidate.evidence.filter((item, itemIndex) => {
+						const check = summaries[index]?.checks[itemIndex]?.check;
+						return check !== "excluded" && check !== "outside_project" &&
+							(item.path === undefined || !isDeniedRelativePath(item.path));
+					}),
+				})),
+			};
+			const candidateCount = input.candidates.length;
+			let maxStateBytes = 0;
+			for (let offset = 0; offset < candidateCount; offset += JEV_CHUNK_OBSERVATIONS) {
+				const batch = judgeInput.candidates.slice(offset, offset + JEV_CHUNK_OBSERVATIONS);
+				const state = buildTriageState(judgeInput, batch, windows);
+				maxStateBytes = Math.max(maxStateBytes, prepareJevState(state).bytes);
+			}
+			if (candidateCount > 1) {
+				const state = buildDuplicateState(judgeInput, judgeInput.candidates);
+				maxStateBytes = Math.max(maxStateBytes, prepareJevState(state).bytes);
+			}
+			if (maxStateBytes > MAX_JEV_STATE_BYTES) {
 				return validationFailure([
-					`one sanitised Jev batch is ${sampleStateBytes} bytes; the limit is ${MAX_JEV_STATE_BYTES}. Shorten titles/claims/whyItMatters, use fewer/shorter evidence quotes, or reduce the context window.`,
+					`one sanitised Jev batch is ${maxStateBytes} bytes; the limit is ${MAX_JEV_STATE_BYTES}. Shorten titles/claims/whyItMatters, use fewer/shorter evidence quotes, or reduce the context window.`,
 				]);
 			}
-			const requests = Math.ceil(input.candidates.length / 8) + 1;
-			const totalBytes = Math.ceil((sampleStateBytes * input.candidates.length) / Math.min(8, input.candidates.length));
+			const requests = Math.ceil(candidateCount / JEV_CHUNK_OBSERVATIONS) + (candidateCount > 1 ? 1 : 0);
 			let approved = evalConsent;
 			let consentError = false;
 			if (!evalConsent) {
 				try {
 					approved = await ctx.ui.confirm(
 						"OMP Genie — TypeSafe Jev triage consent",
-						consentMessage(input, probe, totalBytes, requests),
+						consentMessage(judgeInput, probe, requests),
+						{ signal },
 					);
 				} catch {
 					consentError = true;
 				}
 			}
+			if (isCancelled()) return cancelledRanking();
 			if (approved) {
 				try {
-					const triage = await runJevTriage(probe, input, signal, windows);
-					outcome = outcomeFromTriage(triage, probe, evalConsent);
+					const triage = await runJevTriage(probe, judgeInput, signal, windows);
+					const independenceFailure = judgeIndependenceFailure(ctx, probe, triage);
+					outcome = independenceFailure === undefined
+						? outcomeFromTriage(triage, probe, evalConsent)
+						: degraded(independenceFailure);
 				} catch (error) {
 					outcome = degraded(
 						`TypeSafe Jev triage failed (${sanitizeText(error instanceof Error ? error.message : String(error)).text}); reduced ranking used`,
@@ -297,15 +331,7 @@ export async function rankCandidates(
 			}
 		}
 	}
-
-	if (
-		outcome.status === "judged" &&
-		ctx.model !== undefined &&
-		outcome.provider === ctx.model.provider &&
-		outcome.model === ctx.model.id
-	) {
-		outcome = degraded("the judge answered with the active model; it is not independent");
-	}
+	if (isCancelled()) return cancelledRanking();
 
 	const evaluations = sortEvaluations(
 		input.candidates.map((candidate, index) => {

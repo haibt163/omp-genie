@@ -71,3 +71,30 @@ omp --mode json -p "/genie-canary" --no-session -e scripts/omp-capability-probe.
 
 The manual GitHub Actions capability canary was deleted in this pass without a run. The probe above
 is the supported manual check; it needs no credentials and records the same capability result.
+
+## OMP 19.4.3 scripted runtime check (2026-12-17)
+
+On Windows, `omp --version` returned `omp/19.4.3`. With `GENIE_SAFETY_SCRIPTED=1 npm run safety:live`,
+default `/genie` ran `read` and returned a citation. `/genie --strict` ran `read` and `genie_rank`,
+verified a fixture citation, and returned a labelled reduced report because interactive consent was
+unavailable. Both runs started with `bash` enabled, checked the active set during Genie, restored
+the original set at terminal `agent_end`, and left the fixture execution marker absent with
+`--auto-approve`. OMP exposed the host-managed `report_issue` tool during Genie.
+
+`/genie-canary` with the same local model and isolated state passed the import, settings, resolution,
+method, primary model, and answer-shape checks. It declined the judge route because the fixture's
+fallback resolved to the active model family. Actual TypeSafe transport and interactive consent on
+19.4.3 remain unverified. The adapter still labels 19.4.3 **UNTESTED OMP VERSION**.
+
+## OMP 19.4.3 offline follow-up (2026-12-18)
+
+**VERIFIED:** Local scripted checks of both Genie modes passed again. An isolated Windows TUI
+used two in-process fixture models with different families. The real Genie consent dialog appeared,
+decline returned the labelled reduced report, and the original active tools were restored. The
+alternate model was configured to fail if its transport were invoked. The capability canary with
+the independent local route passed all seven adapter checks. A separate actual-runtime probe
+confirmed that a synthetic same-family fallback produced reduced ranking and that native and
+prompted judge adapters accepted the revised duplicate labels.
+
+These checks used synthetic evidence and local transports. **UNVERIFIED:** Real provider-backed
+execution and live TypeSafe responses on 19.4.3. The owner selected offline-only verification.

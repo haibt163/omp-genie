@@ -23,8 +23,9 @@ interactive consent — makes one fixed real request and reports probabilities, 
 Evaluation does not claim Genie beats a citation-instructed plain prompt at discovery. See
 [docs/evals.md](docs/evals.md) and [docs/evals-v4.md](docs/evals-v4.md).
 
-Tested against **OMP 19.2.1** on Windows; strict-mode Jev triage and `/genie doctor` were exercised
-live on **19.3.0**. See [compatibility](#compatibility).
+Tested against **OMP 19.2.1** on Windows. Strict-mode Jev triage and `/genie doctor` were exercised
+live on **19.3.0**. A scripted check exercised both modes on **19.4.3** with a local model fixture.
+See [compatibility](#compatibility).
 
 ## 30-second demonstration
 
@@ -257,7 +258,8 @@ No range is labelled tested because one release passed.
 | --- | --- | --- | --- | --- |
 | 19.2.1 | Tested: deterministic + live static | Passed 2026-11-27 | Live call not observed on 19.2.1; route probe verified on 19.3.0 | **Tested / probe passed** |
 | 19.3.0 | Live static and Jev triage run | Passed 2026-11-29 | **VERIFIED** via `/genie doctor` and the route probe | **Probe passed / network verified; version still labelled untested** |
-| 19.3.1–19.x | Untested, warning | Not run | Allowed only if probe passes; **UNTESTED OMP VERSION** | **Untested-with-warning** |
+| 19.4.3 | Both modes and active-tool restoration passed the scripted Windows check | API checks passed; independent local route and real TUI decline verified; same-family fallback rejected | Unverified | **Scripted host check passed; version still labelled untested for Jev** |
+| Other 19.x versions | Untested, warning | Not run | Allowed only if probe passes; **UNTESTED OMP VERSION** | **Untested-with-warning** |
 | < 19.2.1 | Unsupported | Not run | Disabled if probe fails | **Capability-failing (expected)** |
 | >= 20 | Untested, warning; peer range excludes npm install | Not run | Source `-e` only; allowed only if probe passes; **UNTESTED OMP VERSION** | **Untested-with-warning (source only)** |
 | Any version where import, `resolveJudge`, settings, methods, primary model, or answer-shape checks fail | Core report still works | Fails | **Reduced ranking** | **Capability-failing** |

@@ -70,6 +70,10 @@ function normalizeWhitespace(value: string): string {
 	return value.replace(/\s+/gu, " ").trim();
 }
 
+export function citationMatchesQuote(lines: readonly string[], startLine: number, endLine: number, quote: string): boolean {
+	return normalizeWhitespace(lines.slice(startLine - 1, endLine).join("\n")).includes(normalizeWhitespace(quote));
+}
+
 function resolveLexical(cwd: string, inputPath: string): { abs: string; relative: string } {
 	const abs = path.resolve(cwd, inputPath);
 	const relative = path.relative(cwd, abs);
@@ -79,7 +83,7 @@ function resolveLexical(cwd: string, inputPath: string): { abs: string; relative
 	return { abs, relative };
 }
 
-async function resolveReal(cwd: string, abs: string): Promise<{ real: string; relative: string }> {
+export async function resolveProjectRealPath(cwd: string, abs: string): Promise<{ real: string; relative: string }> {
 	const realCwd = await fs.realpath(cwd);
 	const real = await fs.realpath(abs);
 	const relative = path.relative(realCwd, real);
@@ -123,13 +127,13 @@ async function checkFileItem(
 	}
 	if (!stat.isFile()) return { ...base, check: "unreadable", detail: "not a regular file" };
 
-	let realPath: string;
+	let realTarget: Awaited<ReturnType<typeof resolveProjectRealPath>>;
 	try {
-		realPath = (await resolveReal(cwd, resolved.abs)).real;
+		realTarget = await resolveProjectRealPath(cwd, resolved.abs);
 	} catch {
 		return { ...base, check: "outside_project" };
 	}
-	if (isDeniedRelativePath(path.relative(cwd, realPath))) {
+	if (isDeniedRelativePath(realTarget.relative)) {
 		return { ...base, check: "excluded" };
 	}
 	if (stat.size > MAX_FILE_BYTES) return { ...base, check: "too_large" };
@@ -137,7 +141,7 @@ async function checkFileItem(
 
 	let buffer: Buffer;
 	try {
-		buffer = await fs.readFile(realPath);
+		buffer = await fs.readFile(realTarget.real);
 	} catch {
 		return { ...base, check: "unreadable" };
 	}
@@ -151,11 +155,10 @@ async function checkFileItem(
 	if (item.startLine < 1 || item.endLine < item.startLine || item.endLine > lines.length) {
 		return { ...base, check: "out_of_range" };
 	}
-	const rangeText = lines.slice(item.startLine - 1, item.endLine).join("\n");
 	if (item.quote === undefined) {
 		return { ...base, check: "range_only" };
 	}
-	if (!normalizeWhitespace(rangeText).includes(normalizeWhitespace(item.quote))) {
+	if (!citationMatchesQuote(lines, item.startLine, item.endLine, item.quote)) {
 		return { ...base, check: "quote_mismatch" };
 	}
 	return { ...base, check: "verified" };

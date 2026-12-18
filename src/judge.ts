@@ -7,6 +7,7 @@ type HostModel = Parameters<ExtensionContext["models"]["family"]>[0];
 export interface JudgeModelInfo {
 	provider: string;
 	id: string;
+	requestModelId?: string;
 	api: string;
 	baseUrl: string;
 }
@@ -115,17 +116,51 @@ function modelInfo(model: unknown): JudgeModelInfo | undefined {
 	) {
 		return undefined;
 	}
-	return { provider, id, api, baseUrl };
+	return {
+		provider, id, api, baseUrl,
+		...(typeof model.requestModelId === "string" ? { requestModelId: model.requestModelId } : {}),
+	};
 }
 
-function sameFamily(ctx: ExtensionContext, primaryModel: unknown): boolean {
-	if (ctx.model === undefined) return false;
+function modelFamilyRelation(ctx: ExtensionContext, model: HostModel): "same" | "different" | "unknown" {
+	if (ctx.model === undefined) return "unknown";
 	try {
-		return ctx.models.family(primaryModel as HostModel) === ctx.models.family(ctx.model);
+		const mainFamily = ctx.models.family(ctx.model);
+		const judgeFamily = ctx.models.family(model);
+		if (typeof mainFamily !== "string" || mainFamily.length === 0 ||
+			typeof judgeFamily !== "string" || judgeFamily.length === 0) return "unknown";
+		return mainFamily === judgeFamily ? "same" : "different";
 	} catch {
-		// If the host cannot compare families, independence cannot be established.
-		return true;
+		return "unknown";
 	}
+}
+
+export function judgeIndependenceFailure(
+	ctx: ExtensionContext,
+	probe: JudgeProbe,
+	actual: { provider: string; model: string; api: string },
+): string | undefined {
+	const unknownReason = "the judge model family is unavailable; independence could not be established";
+	const main = ctx.model;
+	if (main === undefined) return unknownReason;
+	if (actual.provider === main.provider && (actual.model === main.id || actual.model === main.requestModelId)) {
+		return "the judge answered with the active model; it is not independent";
+	}
+	const matches = (model: Pick<JudgeModelInfo, "provider" | "id" | "requestModelId" | "api">) =>
+		model.provider === actual.provider && model.api === actual.api &&
+		(model.id === actual.model || model.requestModelId === actual.model);
+	let candidates: HostModel[] = [];
+	try {
+		candidates = ctx.models.list().filter(matches);
+	} catch {
+		// The already-verified primary is still usable when the model list is unavailable.
+	}
+	if (candidates.length > 0) {
+		const relations = candidates.map(model => modelFamilyRelation(ctx, model));
+		if (relations.includes("same")) return "the judge answered with the active model family; it is not independent";
+		return relations.includes("unknown") ? unknownReason : undefined;
+	}
+	return probe.primary !== undefined && matches(probe.primary) ? undefined : unknownReason;
 }
 
 function shapeProbePasses(): boolean {
@@ -237,10 +272,13 @@ export async function probeJudge(ctx: ExtensionContext, version: string): Promis
 	if (!capability.adapterShapes) {
 		return unavailable("judge question/answer shapes are incompatible with this adapter");
 	}
-	if (sameFamily(ctx, primaryModel)) {
+	const relation = modelFamilyRelation(ctx, primaryModel as HostModel);
+	if (ctx.model !== undefined && relation !== "different") {
 		return {
 			available: false,
-			reason: "judge resolves to the active model family; it is not independent",
+			reason: relation === "same"
+				? "judge resolves to the active model family; it is not independent"
+				: "the judge model family is unavailable; independence could not be established",
 			capability,
 			...(untestedVersion ? { untestedVersion, versionWarning } : {}),
 		};

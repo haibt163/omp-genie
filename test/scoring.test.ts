@@ -8,6 +8,7 @@ import {
 	classify,
 	clearsJevGate,
 	computeScore,
+	dropDuplicateEvaluations,
 	evidenceStrength,
 	finalEvidenceStatus,
 	sortEvaluations,
@@ -130,6 +131,18 @@ test("gates observations on every Jev probability", () => {
 	]) {
 		assert.equal(clearsJevGate(jev(patch)), false, JSON.stringify(patch));
 	}
+});
+
+test("deduplication keeps the highest-ranked member even when the cluster starts elsewhere", () => {
+	const first = evaluateCandidate(baseCandidate({ id: "first" }), summary(0, 0), jev());
+	const higher = evaluateCandidate(baseCandidate({ id: "higher" }), summary(2, 0), jev());
+	const other = evaluateCandidate(baseCandidate({ id: "other" }), summary(1, 0), jev());
+	higher.duplicateOf = first.candidate.id;
+	const kept = dropDuplicateEvaluations(sortEvaluations([first, higher, other]));
+	assert.deepEqual(kept.map(evaluation => evaluation.candidate.id), ["higher", "other"]);
+	assert.deepEqual(higher.duplicates, ["first"]);
+	assert.equal(higher.duplicateOf, undefined);
+	assert.equal(first.duplicateOf, "higher");
 });
 
 test("keeps only candidates that clear the gate and preserves order", () => {

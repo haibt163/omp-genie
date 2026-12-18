@@ -16,9 +16,8 @@ Both modes are **static-only at the OMP tool level**, not by prompt wording:
 - `bash`, `eval` (Python/JS), `debug`, `task`/subagents, `lsp`, `find`, `web_search`, `write`, `edit`,
   `ast_edit`, `github`, checkpoint/rewind, MCP tools, and every extension tool are excluded.
 - OMP 19.2.1 may add host-managed command tools such as `report_issue`; they do not run project code.
-- After setting the allowlist, Genie reads the active set back. If any unexpected tool remains, or if
-  `genie_rank` remains active in default citation mode, it restores the snapshot and refuses to start.
-  It fails closed rather than claiming protection it does not have.
+- After setting the allowlist, Genie reads the active set back and refuses to start if a required
+  tool is missing or an unexpected tool remains. Genie checks the active set again after restoration.
 - The original set is restored after terminal completion, send failure, session clear, session
   switch/branch/tree (the transition is cancelled if restoration fails), and shutdown. A tool the
   user had already enabled is never removed by the restore.
@@ -33,9 +32,11 @@ as `not_inspected` or UNVERIFIED. This is a real evidence loss, stated in every 
 In-flight `read`, `grep`, and `glob` calls are checked against the same credential/secret path
 denylist used for citations: `.env*`, private keys, `.ssh`/`.aws`/`.gnupg`/`.kube` stores, credential
 files, and paths outside the project are blocked before the tool runs. Explicit `read`/`grep` paths
-and `glob` literal prefixes are also checked after symlink/junction resolution, so an alias into a
-denied directory or outside the project is blocked. A `grep` or `glob` result that still names such a
-path is withheld as an error rather than shown to the main model. This is a guardrail, not
+and literal search prefixes are also checked after symlink/junction resolution. Recognized local
+file URIs and OMP absolute-path shorthands are normalized for these checks, and scoped glob
+patterns are checked relative to the requested directory. A `grep` or `glob` result whose text or
+structured path metadata names a denied path is withheld, including its display details. Directory
+listings filter recognized denied entries and their displayed descendants. This is a guardrail, not
 comprehensive secret detection.
 
 ## What Genie accesses
@@ -62,7 +63,9 @@ provider also sees the Genie prompt, the project goals summary, and the model's 
 The sanitised triage payload contains project goals, focus, assumptions, and per-observation title,
 lens, claim, why-it-matters, evidence (paths, line ranges, short quotes), and a short verified context
 window around each citation (at most three lines each side, 600 characters per window, 1,200 per
-observation). The duplicate pass contains only project goals, observation ids/titles, and lenses.
+observation). Before loading a context window, Genie rechecks that its resolved path is inside the
+project and passes the denylist. The duplicate pass contains only project goals, observation
+ids/titles, and lenses.
 Both exclude the conversation, full files, images, system prompts, and exact next prompts. One batch,
 including context, is capped at 32 KiB; oversize
 input is rejected, not truncated.
@@ -129,6 +132,7 @@ Genie executing the recommendation.
   checks and is labelled **UNTESTED OMP VERSION**.
 - Jev's backend and data-handling terms are outside this project. The consent dialog identifies the
   primary route and known fallbacks; OMP may still route differently, and the actual backend is
-  reported afterwards.
+  reported afterwards. A returned judge model whose independence cannot be established causes
+  reduced ranking.
 - Static-only means no execution, not no network: the `read` tool can open URLs, and the main model
   call goes to the configured provider.

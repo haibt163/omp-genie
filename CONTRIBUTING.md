@@ -81,10 +81,11 @@ Any change to the OMP API boundary must update:
 - `docs/verification.md` with a new source citation or observed result;
 - tests that fail closed when the API is missing.
 
-**After every OMP upgrade**, re-run `GENIE_SAFETY_EVAL=1 npm run safety:live` manually before
-claiming static-only behaviour. The deterministic suite mocks the host; only the live marker fixture
-proves that the installed OMP actually restricts the tool set and does not run project scripts under
-`--auto-approve`. Record the OMP version and result in `docs/compatibility.md`.
+After upgrading OMP, run `GENIE_SAFETY_SCRIPTED=1 npm run safety:live`. This uses the actual OMP
+runtime, an isolated project and state directory, and a local scripted model. It checks the tools
+during both modes and after completion under `--auto-approve`. Record the exact OMP version and
+result in `docs/compatibility.md`. Use `GENIE_SAFETY_EVAL=1 npm run safety:live` for a separate,
+opt-in smoke check with the configured model provider.
 
 Do not silently widen a version range based on a `main`-branch API or a single probe pass.
 

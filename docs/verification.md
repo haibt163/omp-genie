@@ -587,3 +587,52 @@ Consent was exercised through the product dialog, not the harness marker.
 | Spend | Recorded session usage | Decline `$0.014190` + accept main `$0.015965` + Jev `$0.000955` + default `$0.006616` = **`$0.037727`**; accept session status rounded to `$0.02` after the aborted `/genie-run`. Under the `$0.10` cap | VERIFIED |
 
 No defect found in this pass. No code change was needed.
+
+## Engineering refinement (2026-12-17)
+
+- **VERIFIED** Windows, Node 22.23.4. `npm ci` completed. `npm run check` passed type checking
+  and 65 of 66 tests at `b02c208`, with one skipped file-symlink test. After the refinement it
+  passed all 81 tests. The strict evidence containment test now exercises a directory junction on
+  Windows. Focused regressions cover tool-set readback and retry, citation context, Jev consent and
+  cancellation, validated answers and attribution, and keeping the highest-ranked duplicate.
+- **VERIFIED** Installed OMP 19.4.3. `GENIE_SAFETY_SCRIPTED=1 npm run safety:live` passed both
+  modes, including successful native reads, a verified strict citation, and exact active-tool
+  restoration. A replay of a completed default response showed the previous harness rejected
+  plain numbered output. The checker now uses the Genie prompt and successful assistant completion
+  instead of a Markdown heading. See the [compatibility record](compatibility.md).
+- **VERIFIED** In a local headless ranking benchmark, 24 verified citations over 12 synthetic
+  132,034-byte files took a median of 69.9 ms before and 41.5 ms after. Eight alternating groups of
+  15 rankings per variant had ranges of 65.8–81.1 ms and 38.8–43.2 ms. Outputs matched apart from
+  timestamps, with no failures. File reads fell from 48 to 24 per rank. Separate CPU profiles
+  identified asynchronous file work and line splitting as the principal costs. This excludes OMP
+  startup and provider latency.
+- **FAILED** `npm audit` reported four high-severity findings in the development dependency tree.
+  `npm audit --omit=dev` reported zero. The development host is pinned for the 19.2.1 type baseline.
+- **UNVERIFIED** The earlier provider-backed safety run on OMP 19.4.3 reported no accepted
+  response. The scripted replay demonstrates a parser failure mode but cannot establish the cause
+  of the earlier result. No paid provider request was made in this pass. The v4 evaluation and
+  its threshold decisions remain historical evidence.
+
+## Offline refinement follow-up (2026-12-18)
+
+- **VERIFIED** `npm run check` passed typechecking and 92/92 tests, on both the 19.2.1 development
+  pin and a scratch copy with the 19.4.3 pin. `git diff --check` passed. New regressions reproduced
+  failures involving local path spellings, scoped glob prefixes, search result formats, duplicate
+  choice labels, ambiguous returned judge identity, and oversize later judge states before the fixes.
+- **VERIFIED** `GENIE_SAFETY_SCRIPTED=1 npm run safety:live` passed both modes on OMP 19.4.3.
+  Independent tests on the installed runtime verified permitted local reads, blocked outside-project
+  local paths, filtered directory listings, withheld denied search results, and preserved ordinary
+  single-file prose. Mixed file/directory reads can still conservatively filter matching prose.
+- **VERIFIED** All judge state sizes are checked after wire sanitization before consent and any
+  judge call. Mock requests stayed at zero for oversize later batches. Actual returned model family
+  is checked before reporting independent judgement. A provider-free OMP native/returned-family
+  probe and prompted adapter test verified the revised duplicate labels and fallback behavior.
+  The v4 thresholds and default citation prompt are unchanged.
+- **VERIFIED** A real isolated TUI decline on OMP 19.4.3 returned reduced mode with a verified
+  citation and restored tools. The independent local fixture judge transport was not called.
+- **VERIFIED** A separate [development dependency PR](https://github.com/haibt163/omp-genie/pull/9)
+  pins OMP 19.4.3 and resolves the four development-tree audit entries. `npm audit` and
+  `npm audit --omit=dev` both reported zero. All six CI jobs on that PR passed at its recorded head.
+- **UNVERIFIED** Real-provider safety smoke and TypeSafe network verification on 19.4.3 remain open
+  under the owner's offline-only instruction. The prompted host's handling of leading-hyphen
+  question IDs is a remaining compatibility limitation. No paid calls or held-out evaluations ran.

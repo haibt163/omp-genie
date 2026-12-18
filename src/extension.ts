@@ -5,7 +5,8 @@ import type {
 	ExtensionCommandContext,
 	ExtensionContext,
 } from "@oh-my-pi/pi-coding-agent";
-import { FOCUS_AREAS, type StoredReport } from "./types.ts";
+import type { StoredReport } from "./types.ts";
+import { isRecord } from "./guards.ts";
 import { sanitizeText } from "./sanitize.ts";
 import { rankCandidates } from "./tool.ts";
 import { runDoctor } from "./doctor.ts";
@@ -14,7 +15,6 @@ import {
 	STATIC_TOOL_ALLOWLIST,
 	activeToolsForMode,
 	deniedToolInputReasonResolved,
-	deniedToolInputReason,
 	isHostSpecialTool,
 	isStaticTool,
 	parseGenieArgs,
@@ -24,7 +24,6 @@ import {
 } from "./safety.ts";
 
 interface ActiveRun {
-	sessionId: string;
 	snapshot: string[];
 	strict: boolean;
 }
@@ -59,7 +58,8 @@ export default function genieExtension(pi: ExtensionAPI): void {
 	const restoreTools = async (snapshot: readonly string[]): Promise<boolean> => {
 		try {
 			await pi.setActiveTools([...snapshot]);
-			return true;
+			const active = new Set(pi.getActiveTools());
+			return active.size === snapshot.length && snapshot.every(name => active.has(name));
 		} catch {
 			return false;
 		}
@@ -67,11 +67,24 @@ export default function genieExtension(pi: ExtensionAPI): void {
 
 	const failClosed = async (
 		ctx: ExtensionCommandContext,
-		snapshot: readonly string[],
+		sessionId: string,
 		reason: string,
 	): Promise<void> => {
-		await restoreTools(snapshot);
 		ctx.ui.notify(`OMP Genie did not start: ${reason}`, "error");
+		if (!(await restoreRun(sessionId))) notifyRestoreFailure(ctx);
+	};
+	const notifyRestoreFailure = (ctx: ExtensionContext): void => {
+		ctx.ui.notify(
+			"OMP Genie could not restore the previous active tools. Restart the session or set them explicitly.",
+			"warning",
+		);
+	};
+	const restoreRun = async (sessionId: string): Promise<boolean> => {
+		const run = activeRuns.get(sessionId);
+		if (run === undefined) return true;
+		if (!(await restoreTools(run.snapshot))) return false;
+		activeRuns.delete(sessionId);
+		return true;
 	};
 
 	const evidenceSchema = z.object({
@@ -232,37 +245,37 @@ export default function genieExtension(pi: ExtensionAPI): void {
 
 			const snapshot = pi.getActiveTools();
 			const requested = strict ? activeToolsForMode() : [...STATIC_TOOL_ALLOWLIST];
+			activeRuns.set(sessionId, { snapshot, strict });
 			try {
 				await pi.setActiveTools(requested);
 			} catch {
-				await failClosed(ctx, snapshot, "OMP could not restrict the active tools.");
+				await failClosed(ctx, sessionId, "OMP could not restrict the active tools.");
 				return;
 			}
 			const active = pi.getActiveTools();
-			if (strict && !active.includes(GENIE_TOOL)) {
-				await failClosed(ctx, snapshot, "the ranking tool is not active after tool restriction.");
+			const missing = requested.filter(name => !active.includes(name));
+			if (missing.length > 0) {
+				await failClosed(ctx, sessionId, `OMP did not activate required tools: ${missing.join(", ")}.`);
 				return;
 			}
 			if (!strict && active.includes(GENIE_TOOL)) {
-				await failClosed(ctx, snapshot, "the ranking tool remained active in citation mode.");
+				await failClosed(ctx, sessionId, "the ranking tool remained active in citation mode.");
 				return;
 			}
 			const unexpected = unexpectedActiveTools(active);
 			if (unexpected.length > 0) {
 				await failClosed(
 					ctx,
-					snapshot,
+					sessionId,
 					`OMP kept execution-capable tools active: ${unexpected.join(", ")}.`,
 				);
 				return;
 			}
 
-			activeRuns.set(sessionId, { sessionId, snapshot, strict });
 			try {
 				await pi.sendUserMessage(prompt, { attribution: "agent" });
 			} catch (error) {
-				activeRuns.delete(sessionId);
-				await restoreTools(snapshot);
+				if (!(await restoreRun(sessionId))) notifyRestoreFailure(ctx);
 				ctx.ui.notify(`OMP Genie could not start: ${errorText(error)}`, "error");
 			}
 		},
@@ -354,13 +367,13 @@ export default function genieExtension(pi: ExtensionAPI): void {
 		const text = event.content
 			.filter((part): part is Extract<(typeof event.content)[number], { type: "text" }> => part.type === "text")
 			.map(part => part.text);
-		if (event.toolName === "read") {
+		if (event.toolName === "read" && (!isRecord(event.details) || event.details.isDirectory === true || Array.isArray(event.details.displayReadTargets))) {
 			const stripped = stripDeniedReadEntries(text);
 			if (stripped !== undefined) {
 				return { content: stripped.map(value => ({ type: "text" as const, text: value })) };
 			}
 		}
-		if (!resultMentionsDeniedPath(event.toolName, text)) return;
+		if (!resultMentionsDeniedPath(event.toolName, text, event.details)) return;
 		return {
 			content: [
 				{
@@ -368,33 +381,21 @@ export default function genieExtension(pi: ExtensionAPI): void {
 					text: "OMP Genie withheld this search result because it mentions a credential, secret, or excluded path. Narrow the search to a specific non-sensitive file.",
 				},
 			],
+			details: {},
 			isError: true,
 		};
 	});
 
 	pi.on("agent_end", async (event, ctx) => {
 		if (event.willContinue || event.awaitingAsyncWork) return;
-		const sessionId = ctx.sessionManager.getSessionId();
-		const run = activeRuns.get(sessionId);
-		if (run === undefined) return;
-		activeRuns.delete(sessionId);
-		if (!(await restoreTools(run.snapshot))) {
-			ctx.ui.notify(
-				"OMP Genie could not restore the previous active tools. Restart the session or set them explicitly.",
-				"warning",
-			);
-		}
+		if (!(await restoreRun(ctx.sessionManager.getSessionId()))) notifyRestoreFailure(ctx);
 	});
 
 	const restoreBeforeTransition = async (ctx: ExtensionContext): Promise<boolean> => {
-		const sessionId = ctx.sessionManager.getSessionId();
-		const run = activeRuns.get(sessionId);
-		if (run === undefined) return true;
-		if (!(await restoreTools(run.snapshot))) {
+		if (!(await restoreRun(ctx.sessionManager.getSessionId()))) {
 			ctx.ui.notify("OMP Genie could not restore tools; the session change was cancelled.", "error");
 			return false;
 		}
-		activeRuns.delete(sessionId);
 		return true;
 	};
 
@@ -414,14 +415,14 @@ export default function genieExtension(pi: ExtensionAPI): void {
 	});
 
 	pi.on("session_clear", async (_event, ctx) => {
-		await restoreBeforeTransition(ctx);
-		lastBySession.delete(ctx.sessionManager.getSessionId());
+		const sessionId = ctx.sessionManager.getSessionId();
+		if (!(await restoreRun(sessionId))) notifyRestoreFailure(ctx);
+		lastBySession.delete(sessionId);
 	});
 
 	pi.on("session_shutdown", async (_event, ctx) => {
 		const sessionId = ctx.sessionManager.getSessionId();
-		const run = activeRuns.get(sessionId);
-		if (run !== undefined) await restoreTools(run.snapshot);
+		await restoreRun(sessionId);
 		activeRuns.delete(sessionId);
 		lastBySession.delete(sessionId);
 	});

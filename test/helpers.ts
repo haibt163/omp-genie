@@ -91,7 +91,7 @@ export function fakeContext(options: FakeContextOptions): { ctx: ExtensionContex
 		hasUI: options.hasUI ?? true,
 		cwd: options.cwd,
 		ui,
-		...(options.model === undefined ? {} : { model: options.model }),
+		model: options.model ?? { provider: "test-main", id: "main-model" },
 		sessionManager: {
 			getSessionId: () => options.sessionId ?? "session-1",
 		},
