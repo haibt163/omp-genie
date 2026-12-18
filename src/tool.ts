@@ -4,11 +4,12 @@ import { isDeniedRelativePath, verifyAllEvidence } from "./evidence.ts";
 import {
 	FALLBACK_SOURCE,
 	judgeDestination,
+	judgeIndependenceFailure,
 	probeJudge as defaultProbeJudge,
 	type JudgeModelInfo,
 	type JudgeProbe,
 } from "./judge.ts";
-import { buildTriageState, JEV_CHUNK_OBSERVATIONS, JEV_STATE_LIMIT_BYTES, runJevTriage, type JevTriageResult } from "./jev.ts";
+import { buildDuplicateState, buildTriageState, JEV_CHUNK_OBSERVATIONS, JEV_STATE_LIMIT_BYTES, prepareJevState, runJevTriage, type JevTriageResult } from "./jev.ts";
 import { evalConsentGranted } from "./eval-consent.ts";
 import { formatReport, storedReport } from "./report.ts";
 import {
@@ -250,7 +251,9 @@ export async function rankCandidates(
 			: "interactive consent is unavailable in this host mode; nothing was sent to TypeSafe",
 	);
 
-	if (input.candidates.length > 0 && (interactive || evalConsent)) {
+	if (input.candidates.length > 0 && (interactive || evalConsent) && ctx.model === undefined) {
+		outcome = degraded("the active model is unavailable; independence could not be established; nothing was sent to TypeSafe");
+	} else if (input.candidates.length > 0 && (interactive || evalConsent)) {
 		let probe: JudgeProbe;
 		try {
 			probe = await (options.probeJudge ?? defaultProbeJudge)(ctx, options.version);
@@ -277,14 +280,19 @@ export async function rankCandidates(
 				})),
 			};
 			const candidateCount = input.candidates.length;
-			const sample = judgeInput.candidates.slice(0, JEV_CHUNK_OBSERVATIONS);
-			const sampleStateBytes = Buffer.byteLength(
-				JSON.stringify(buildTriageState(judgeInput, sample, windows)),
-				"utf8",
-			);
-			if (sampleStateBytes > MAX_JEV_STATE_BYTES) {
+			let maxStateBytes = 0;
+			for (let offset = 0; offset < candidateCount; offset += JEV_CHUNK_OBSERVATIONS) {
+				const batch = judgeInput.candidates.slice(offset, offset + JEV_CHUNK_OBSERVATIONS);
+				const state = buildTriageState(judgeInput, batch, windows);
+				maxStateBytes = Math.max(maxStateBytes, prepareJevState(state).bytes);
+			}
+			if (candidateCount > 1) {
+				const state = buildDuplicateState(judgeInput, judgeInput.candidates);
+				maxStateBytes = Math.max(maxStateBytes, prepareJevState(state).bytes);
+			}
+			if (maxStateBytes > MAX_JEV_STATE_BYTES) {
 				return validationFailure([
-					`one sanitised Jev batch is ${sampleStateBytes} bytes; the limit is ${MAX_JEV_STATE_BYTES}. Shorten titles/claims/whyItMatters, use fewer/shorter evidence quotes, or reduce the context window.`,
+					`one sanitised Jev batch is ${maxStateBytes} bytes; the limit is ${MAX_JEV_STATE_BYTES}. Shorten titles/claims/whyItMatters, use fewer/shorter evidence quotes, or reduce the context window.`,
 				]);
 			}
 			const requests = Math.ceil(candidateCount / JEV_CHUNK_OBSERVATIONS) + (candidateCount > 1 ? 1 : 0);
@@ -305,7 +313,10 @@ export async function rankCandidates(
 			if (approved) {
 				try {
 					const triage = await runJevTriage(probe, judgeInput, signal, windows);
-					outcome = outcomeFromTriage(triage, probe, evalConsent);
+					const independenceFailure = judgeIndependenceFailure(ctx, probe, triage);
+					outcome = independenceFailure === undefined
+						? outcomeFromTriage(triage, probe, evalConsent)
+						: degraded(independenceFailure);
 				} catch (error) {
 					outcome = degraded(
 						`TypeSafe Jev triage failed (${sanitizeText(error instanceof Error ? error.message : String(error)).text}); reduced ranking used`,
@@ -321,15 +332,6 @@ export async function rankCandidates(
 		}
 	}
 	if (isCancelled()) return cancelledRanking();
-
-	if (
-		outcome.status === "judged" &&
-		ctx.model !== undefined &&
-		outcome.provider === ctx.model.provider &&
-		outcome.model === ctx.model.id
-	) {
-		outcome = degraded("the judge answered with the active model; it is not independent");
-	}
 
 	const evaluations = sortEvaluations(
 		input.candidates.map((candidate, index) => {

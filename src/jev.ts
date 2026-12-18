@@ -153,6 +153,10 @@ export function buildDuplicateState(
 	}) as Record<string, unknown>;
 }
 
+function duplicateChoice(id: string): string {
+	return `candidate_${id}`;
+}
+
 export function buildDuplicateQuestions(observations: readonly CandidateInput[]): Record<string, unknown> {
 	const questions: Record<string, unknown> = {};
 	observations.forEach((observation, index) => {
@@ -161,7 +165,7 @@ export function buildDuplicateQuestions(observations: readonly CandidateInput[])
 		const criteria: Record<string, string> = {
 			none: "This observation makes a distinct point from every earlier observation.",
 		};
-		for (const candidate of earlier) criteria[candidate.id] = `Same point as ${candidate.id}: ${candidate.title}`;
+		for (const candidate of earlier) criteria[duplicateChoice(candidate.id)] = `Same point as ${candidate.id}: ${candidate.title}`;
 		questions[`${observation.id}_duplicate_of`] = {
 			type: "choice",
 			instructions: `Observation ${observation.id} ("${observation.title}"): Which earlier observation, if any, makes the same point?`,
@@ -244,6 +248,11 @@ function addUsage(
 	};
 }
 
+export function prepareJevState(state: Record<string, unknown>): { state: Record<string, unknown>; bytes: number } {
+	const sanitized = redactDeep(state);
+	return { state: sanitized, bytes: Buffer.byteLength(JSON.stringify(sanitized), "utf8") };
+}
+
 async function oneCall(
 	probe: JudgeProbe,
 	state: Record<string, unknown>,
@@ -254,11 +263,11 @@ async function oneCall(
 	const timeout = AbortSignal.timeout(JEV_TIMEOUT_MS);
 	const combined = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
 	combined.throwIfAborted();
-	const request = { state: redactDeep(state), questions: redactDeep(questions) };
-	const stateBytes = Buffer.byteLength(JSON.stringify(request.state), "utf8");
-	if (stateBytes > JEV_STATE_LIMIT_BYTES) {
-		throw new Error(`state_too_large: one sanitised Jev state is ${stateBytes} bytes; the limit is ${JEV_STATE_LIMIT_BYTES}`);
+	const prepared = prepareJevState(state);
+	if (prepared.bytes > JEV_STATE_LIMIT_BYTES) {
+		throw new Error(`state_too_large: one sanitised Jev state is ${prepared.bytes} bytes; the limit is ${JEV_STATE_LIMIT_BYTES}`);
 	}
+	const request = { state: prepared.state, questions: redactDeep(questions) };
 	if (typeof probe.judge.withCandidate === "function") {
 		return probe.judge.withCandidate(async (candidateJudge, kind) => {
 			combined.throwIfAborted();
@@ -330,10 +339,11 @@ function duplicateLinks(
 			throw new Error(`incomplete_judgment: invalid probability for ${id}`);
 		}
 		if (choice === "none") continue;
-		if (!observations.slice(0, index).some(candidate => candidate.id === choice)) {
+		const original = observations.slice(0, index).find(candidate => duplicateChoice(candidate.id) === choice);
+		if (original === undefined) {
 			throw new Error(`incomplete_judgment: invalid choice for ${id}`);
 		}
-		if (probability >= 0.6) links.push([choice, observation.id]);
+		if (probability >= 0.6) links.push([original.id, observation.id]);
 	}
 	return links;
 }

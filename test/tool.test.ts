@@ -274,16 +274,16 @@ test("shows fewer than three when only one candidate clears the bar", async () =
 	});
 });
 
-test("rejects oversize judge evidence before consent", async () => {
+for (const [smallCount, redactAgain] of [[0, false], [8, false], [8, true]] as const) test(`rejects oversize judge evidence after ${smallCount} small observations${redactAgain ? " and repeated redaction" : ""} before consent or requests`, async () => {
 	await withProject(async cwd => {
 		const { ctx, ui } = fakeContext({ cwd, confirmResult: true });
 		const big = "x".repeat(800);
 		const input: GenieInput = baseInput({
-			candidates: Array.from({ length: 8 }, (_, index) =>
-				baseCandidate({
+			candidates: Array.from({ length: smallCount + 8 }, (_, index) =>
+				index < smallCount ? baseCandidate({ id: `c${index + 1}`, evidence: [] }) : baseCandidate({
 					id: `c${index + 1}`,
 					title: `Candidate ${index + 1}`,
-					observed: big,
+					observed: redactAgain ? "api_\u001b[31mkey = 12345678 " + "x".repeat(770) : big,
 					whyItMatters: big,
 					verifyOrDo: big,
 					evidence: Array.from({ length: 6 }, () => ({
@@ -291,17 +291,27 @@ test("rejects oversize judge evidence before consent", async () => {
 						path: "README.md",
 						startLine: 1,
 						endLine: 1,
-						quote: "y".repeat(400),
+						quote: "y".repeat(redactAgain ? 323 : 400),
 					})),
 				}),
 			),
 		});
+		const probe = fakeProbe(input.candidates.map(candidate => candidate.id));
+		const judgeHandle = probe.judge;
+		const withCandidate = judgeHandle?.withCandidate;
+		assert.ok(judgeHandle && withCandidate);
+		let judgeCalls = 0;
+		judgeHandle.withCandidate = (run, judgeOptions) => {
+			judgeCalls += 1;
+			return withCandidate(run, judgeOptions);
+		};
 		const result = await rankCandidates(
 			structuredClone(input),
 			ctx,
 			undefined,
-			options(fakeProbe(["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"])),
+			options(probe),
 		);
+		assert.equal(judgeCalls, 0);
 		assert.equal(result.ok, false);
 		assert.match(result.report, /sanitised Jev batch is .* limit is 32768/u);
 		assert.equal(ui.confirmCalls, 0);
@@ -323,6 +333,67 @@ test("rejects a judge answer from the active model", async () => {
 		);
 		assert.equal(result.ok, true);
 		assert.match(result.report, /judge answered with the active model/u);
+	});
+});
+
+for (const relation of ["same", "different", "unknown", "unavailable"] as const) {
+	test(`checks the actual fallback judge model's ${relation} family`, async () => {
+		await withProject(async cwd => {
+			const { ctx, ui } = fakeContext({ cwd, model: { provider: "main-provider", id: "main-model" } });
+			const main = ctx.model;
+			assert.ok(main);
+			const fallback = { ...main, api: "typesafe" as const, provider: "fallback-provider", id: "fallback-alias", requestModelId: "fallback-wire-id" };
+			ctx.models = {
+				list: () => relation === "unknown" ? [main] : [main, fallback],
+				current: () => main,
+				resolve: () => undefined,
+				family: model => {
+					if (relation === "unavailable") throw new Error("host family comparison unavailable");
+					return model.id === fallback.id && relation === "different" ? "independent-family" : "main-family";
+				},
+			};
+			const probe = fakeProbe(["c1"]);
+			const judgeHandle = probe.judge;
+			const withCandidate = judgeHandle?.withCandidate;
+			assert.ok(judgeHandle && withCandidate);
+			judgeHandle.withCandidate = (run, judgeOptions) => withCandidate((judge, kind) => run({
+				judge: async (request, callOptions) => ({
+					...await judge.judge(request, callOptions),
+					provider: fallback.provider,
+					model: fallback.requestModelId,
+					api: fallback.api,
+				}),
+			}, kind), judgeOptions);
+			const result = await rankCandidates(baseInput(), ctx, undefined, options(probe));
+			assert.equal(result.ok, true);
+			assert.equal(ui.confirmCalls, 1);
+			const outcome = result.details.judge;
+			assert.ok(outcome !== null && typeof outcome === "object" && "status" in outcome);
+			assert.equal(outcome.status, relation === "different" ? "judged" : "degraded");
+			if (relation === "same") assert.match(result.report, /active model family/u);
+			if (relation === "unknown" || relation === "unavailable") {
+				assert.match(result.report, /independence could not be established/u);
+			}
+		});
+	});
+}
+
+test("does not send judge requests when the active model is unavailable", async () => {
+	await withProject(async cwd => {
+		const { ctx, ui } = fakeContext({ cwd });
+		ctx.model = undefined;
+		let probes = 0;
+		const result = await rankCandidates(baseInput(), ctx, undefined, {
+			version: "19.2.1",
+			probeJudge: async () => {
+				probes += 1;
+				return fakeProbe(["c1"]);
+			},
+		});
+		assert.equal(result.ok, true);
+		assert.equal(probes, 0);
+		assert.equal(ui.confirmCalls, 0);
+		assert.match(result.report, /independence could not be established/u);
 	});
 });
 

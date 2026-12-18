@@ -9,6 +9,7 @@ import { evalConsentGranted } from "../src/eval-consent.ts";
 import { verifyAllEvidence } from "../src/evidence.ts";
 import { baseCandidate, baseInput, fakeProbe } from "./helpers.ts";
 import { fakeAwsKey } from "./fake-secrets.ts";
+import { isRecord } from "../src/guards.ts";
 
 test("builds six typed questions per observation and never includes next prompts", () => {
 	const input = baseInput({
@@ -67,6 +68,34 @@ test("builds duplicate questions only for observations after the first", () => {
 	assert.deepEqual(Object.keys(questions).sort(), ["b_duplicate_of", "c_duplicate_of"]);
 });
 
+test("keeps the distinct-observation choice separate from every valid candidate id", async () => {
+	const candidates = ["none", "candidate_none", "__proto__", "last"].map(id => baseCandidate({ id }));
+	const input = baseInput({ candidates });
+	const probe = fakeProbe(candidates.map(candidate => candidate.id));
+	const judgeHandle = probe.judge;
+	const withCandidate = judgeHandle?.withCandidate;
+	assert.ok(judgeHandle && withCandidate);
+	judgeHandle.withCandidate = (run, options) => withCandidate((judge, kind) => run({
+		judge: async (request, judgeOptions) => {
+			if (!("last_duplicate_of" in request.questions)) return judge.judge(request, judgeOptions);
+			const question = request.questions.last_duplicate_of;
+			assert.ok(isRecord(question) && isRecord(question.criteria));
+			assert.deepEqual(Object.keys(question.criteria), ["none", "candidate_none", "candidate_candidate_none", "candidate___proto__"]);
+			assert.match(String(question.criteria.none), /distinct point/u);
+			return {
+				api: "typesafe", provider: "typesafe", model: "jev-1.14.0",
+				answers: {
+					candidate_none_duplicate_of: { type: "choice", choice: "none", probabilities: { none: 1 } },
+					__proto___duplicate_of: { type: "choice", choice: "none", probabilities: { none: 1 } },
+					last_duplicate_of: { type: "choice", choice: "candidate_none", probabilities: { candidate_none: 1 } },
+				},
+			};
+		},
+	}, kind), options);
+	const result = await runJevTriage(probe, input, undefined);
+	assert.deepEqual(result.clusters, [["none", "last"]]);
+});
+
 test("triages in chunks and clusters duplicates in code", async () => {
 	const candidates = Array.from({ length: 9 }, (_, index) =>
 		baseCandidate({ id: `o${index + 1}`, title: `Observation ${index + 1}` }),
@@ -95,8 +124,8 @@ test("triages in chunks and clusters duplicates in code", async () => {
 							const repeat = id === "o3_duplicate_of";
 							answers[id] = {
 								type: "choice",
-								choice: repeat ? "o1" : "none",
-								probabilities: repeat ? { none: 0.1, o1: 0.9 } : { none: 0.95, o1: 0.05 },
+								choice: repeat ? "candidate_o1" : "none",
+								probabilities: repeat ? { none: 0.1, candidate_o1: 0.9 } : { none: 0.95, candidate_o1: 0.05 },
 								confidence: 0.9,
 							};
 						} else if (id.endsWith("_supported")) {
@@ -155,7 +184,7 @@ test("rejects missing or malformed duplicate answers before reporting all IDs va
 		undefined,
 		{ type: "choice", choice: "unknown", probabilities: { unknown: 1 } },
 		{ type: "choice", choice: "none", probabilities: {} },
-		{ type: "choice", choice: "a", probabilities: { a: Number.NaN } },
+		{ type: "choice", choice: "candidate_a", probabilities: { candidate_a: Number.NaN } },
 	]) {
 		judgeHandle.withCandidate = (run, options) => withCandidate((judge, kind) => run({
 			judge: (request, judgeOptions) => "b_duplicate_of" in request.questions
