@@ -1,164 +1,199 @@
-# Genie demo: jonschlinkert/is-odd
+# Genie demo: default `/genie` on haibt163/ciao-vietnam
 
-- Repository: <https://github.com/jonschlinkert/is-odd>
-- Commit: `a80ee0d831a8ee69f1fad5b4673491847975eb26`
-- Licence: MIT
-- Host: OMP 19.2.1
+- Recorded: 2026-12-18
+- Repository: <https://github.com/haibt163/ciao-vietnam>
+- Commit: `f0c3ca0a18e3f047a3efa19cfbc79b234ddbfe59`
+- Licence: none declared at the pinned commit (public repository)
+- Genie revision: `origin/main` `cc0d40d2e1e0c440769b9177f0cbe92afa77c13b` (`Harden Genie tool restoration and strict ranking validation (#8)`)
+- Host: OMP 19.4.3 on Windows
 - Main model: `dolphin/deepseek-ai/DeepSeek-V4.1-Flash`
-- Mode: strict `/genie --strict` (static-only; `read`, `grep`, `glob`, `genie_rank`)
-- Command: `omp --mode json -p "/genie --strict" --no-session --auto-approve --max-cost 0.20 --max-time 300 -e <repo>/src/extension.ts` with the pinned clone as cwd
-- Judging: **NOT INDEPENDENTLY JUDGED** because headless mode has no interactive consent surface
-- Actual `tool_execution_start` events: `read` 19, `glob` 1, `genie_rank` 2 (one retry); no `bash`, `eval`, or `task` call
+- Mode: default `/genie` (static-only; `read`, `grep`, `glob`)
+- Thinking: requested `--thinking low`; the isolated session file recorded `thinkingLevel: "low"`
+- Actual `tool_execution_start` events: `read` 49, `grep` 23, `glob` 5; no `bash`, `eval`, or `task` call
+- Completion: 74.5 s wall time, exit 0
+- Usage: 13 assistant turns; 636,670 total tokens (59,460 input, 12,346 output, 564,864 cache-read; 7,137 reasoning tokens); OMP-reported cost **$0.016144**
+- Caps: no `--max-cost`; `--max-time 300` was a safety ceiling and was not reached
+- Citation verification: all 27 cited path/line ranges checked against the pinned checkout; all supported their claims
 
-The report below is the custom `genie-report` row, verbatim. The coercion finding is
-**unconfirmed by the is-odd maintainer**: it comes from static reading and the repository's own
-tests, not from executing the package or from an accepted upstream bug report.
+Command, with the pinned clone as cwd:
+
+```sh
+omp --mode json -p "/genie" --auto-approve --max-time 300 \
+  --session-dir <isolated-dir> \
+  --model dolphin/deepseek-ai/DeepSeek-V4.1-Flash --thinking low \
+  --no-title --no-skills --no-lsp --no-extensions --offline \
+  -e <repo>/src/extension.ts
+```
+
+The `--session-dir` was an isolated directory used to record the effective thinking level. The
+target checkout remained clean and unmodified.
+
+The report below is the final assistant message, verbatim.
 
 ---
 
-# OMP Genie — all lenses
+**Access:** Local filesystem reads/search only (`read`, `grep`, `glob`); no shell, Git/GitHub, or network execution. Branch, PR, CI, and deployment state were not independently verified; evidence below is repository files only. Read-only review; no checks run.
 
-**Execution mode:** static-only. Genie activated only read, grep, and glob; no shell, package manager, or project script was available.
-**OMP version:** 19.2.1.
-**Main model:** dolphin/deepseek-ai/DeepSeek-V4.1-Flash.
+## 1. Enforce the existing checks on every PR and remove obsolete photo workflows
 
-**Project goals (as understood):** is-odd 3.0.1 is a tiny published npm predicate: return true iff the input is an odd integer that does not exceed Number.MAX_SAFE_INTEGER, documented to work with numbers and numeric strings, and to throw for invalid input. The repo ships index.js, a mocha suite, a verb-generated README from .verb.md, and legacy Travis configuration.
-
-**Assumptions:** Static-only run: no execution, no git history, no issue/PR metadata, no registry or network checks. node_modules is absent, so is-number v6 internals are not inspected; no finding depends on is-number's string handling because it only ever receives the already-coerced number. Runtime consequences are derived from ECMAScript ToNumber/Math.abs semantics plus the in-repo tests demonstrating that the number 1 passes the isNumber gate, not from executing the code.
-
-**Inspected lenses:** Correctness, Security, Architecture, Performance, Tests and CI, Documentation, Dependencies, Roadmap and intent.
-**Not inspected / unavailable:** Release and operations.
-
-| Lens | Result |
-| --- | --- |
-| Correctness | finding — index.js:13 coerces value with Math.abs before the type gate at index.js:14, so the type check runs on the coerced number. true -> 1 and returns true; false/null/''/[]/' ' -> 0 and return false without throwing, despite the 'expected a number' contract for 'foo'. |
-| Security | no_finding — No secrets, network access, eval, or credential material in inspected files; .npmrc contains only package-lock=false. Coercion side effects (valueOf/toString) are caller-supplied input, not an internal trust boundary, and are reported under correctness. |
-| Architecture | no_finding — Single-function module in index.js with one runtime dependency used as a finite-number predicate; no layering, coupling, or module-boundary problem to address in a 24-line package. |
-| Performance | no_finding — Per call: one Math.abs, three Number predicates, one modulo; no allocation, I/O, or loops. Nothing measurable to improve at this size. |
-| Tests and CI | finding — Only test entry point is 'mocha' (package.json:25-27). The only hosted-CI config is .travis.yml ending at Node 10; the root listing contains no .github directory or other CI file. Negative tests (test.js:28-34) omit coercible non-numbers, so the validation bypass has no guard. |
-| Documentation | finding — README documents no thrown-error behavior although index.js has three throw sites; .verb.md contains only the Usage section; regeneration requires a global install of the moving verbose/verb#dev branch with no local script. |
-| Dependencies | finding — .eslintrc.json extends eslint:recommended but eslint is absent from devDependencies and no lint script exists; mocha is pinned at ^3.5.3 and gulp-format-md at ^1.0.0; .npmrc disables package-lock so installs are unpinned. |
-| Roadmap and intent | no_finding — No roadmap, changelog, or release-plan artifact exists in the tree; git history and issues/PRs are unavailable in static-only mode, so intent is inferred only from README, package.json, and .verb.md. This is an incomplete inspection, not proof of absence of direction. |
-| Release and operations | not_inspected — Publish state, npm dist-tags, and whether the travis-ci.org build still reports cannot be checked statically. In-tree signals: no prepublish/prepublishOnly test hook and no lockfile, so release gates are not visible from the repo. |
-
-**Independent judgement:** NOT INDEPENDENTLY JUDGED — interactive consent is unavailable in this host mode.
-
-## 1. is-odd input validation runs after Math.abs coercion, so non-numbers bypass the TypeError contract
-
-**Classification:** MUST FIX / VERIFY NOW
-**Evidence status:** VERIFIED
-**Priority score (heuristic):** 93/100
-
-| Component | Input | Weighted |
-| --- | ---: | ---: |
-| Impact | 4/5 | 22.5 |
-| Alignment | 5/5 | 30.0 |
-| Evidence strength | 5/5 | 25.0 |
-| Feasibility | 5/5 | 15.0 |
-
-**Main-model confidence (self-assessment):** 0.88
-
-**Independent judge:** NOT INDEPENDENTLY JUDGED — interactive consent is unavailable in this host mode.
+**Why:** The repository has the right local verification commands, but no pull-request workflow appears to run them. The only workflows target old branches and invoke scripts documented as removed. Branch protection is also absent, so the governance rule is unenforced.
 
 **Evidence:**
-- `index.js:12-16` — verified quote
-- `test.js:28-31` — verified quote
-- `README.md:17-17` — verified quote
+- Canonical checks are defined in `package.json:8-16`.
+- `.github/workflows/photo-refresh.yml:1-6,23-25` and `.github/workflows/revamp-photo-builder.yml:1-6,27` are push-only to old branches and call `scripts/revamp-images.mjs` and `scripts/photo-review-sheets.mjs`; `docs/photo-selection.md:216-217` says those scripts were removed.
+- `docs/HANDOVER.md:10,29,89-90` records that branch protection/rulesets are absent.
+- Validator gap: `scripts/check-images.mjs:50-66,83` checks only `640` and `960` widths, while `content/images.json:50-52` uses `1280` assets; required metadata such as credit/license/source/alt is not validated there.
 
-**What was observed:** index.js computes Math.abs(value) first and only then checks isNumber(n). Because Math.abs applies ECMAScript ToNumber, isOdd(true) becomes isOdd(1) and returns true; isOdd(false), isOdd(null), isOdd(''), isOdd([]) and isOdd(' ') all become 0 and return false without throwing; an object with a numeric valueOf is also admitted. isOdd('foo') still throws 'expected a number', so behavior is inconsistent across invalid input types. The negative tests cover only undefined, 'foo', '1.1e0' and out-of-range integers.
+**Next step:** Add a `pull_request` workflow running `npm ci`, `validate:content`, `validate:images`, `typecheck`, `lint`, and `build`; fail if `prebuild` changes tracked `content/search.json`; delete or disable the obsolete workflows; extend `check-images` to validate every `srcSet` width and required provenance fields. Then ask the Owner to add a ruleset requiring the check and PR approval.
 
-**Why it matters:** The package's only job is input classification/validation. A caller using the throw as a guard gets false negatives for null/''/[] (silently treated as 0, hence 'even') and a surprising true for true, so bad data passes validation instead of raising. This is a public-contract defect in a published package whose README and tests present the TypeError as the invalid-input behavior.
+**Verification:** A throwaway PR that removes a `1280` file or clears a credit field should fail CI before merge.
 
-**Verification step:** Add negative assertions for true, false, null, '', [] and ' ' to test.js and run the existing mocha suite: the current code fails them by returning booleans instead of throwing. Fix by gating on the original value (typeof value === 'number', or a numeric-string test before coercion) so only documented inputs reach Math.abs, then align the tests and README.
+## 2. Correct stale public credits copy and finish the Vietnamese review
 
-**Exact next prompt:**
-
-```text
-In is-odd, verify the input-validation bypass: add negative tests to test.js for true, false, null, '', [] and ' ', confirm the current behavior, then fix index.js so only numbers and numeric strings are coerced (e.g. gate on typeof value before Math.abs) and update the README input contract.
-```
-
-**Remaining uncertainty:** Citations and quotes were checked locally. This does not prove the finding is correct or that the independent judge is calibrated.
-
-**What would change this ranking:** If the maintainers explicitly intend ToNumber coercion for any input (docs and tests say otherwise), this becomes a documentation change and drops in rank. A consumer report of isOdd(null) masking invalid data would raise it. Executing the proposed assertions would confirm the runtime claim, which this static pass did not run.
-
-## 2. Only CI config is a Travis matrix ending at Node 10; no current-CI workflow exists
-
-**Classification:** FUTURE WORK
-**Evidence status:** VERIFIED
-**Priority score (heuristic):** 68/100
-
-| Component | Input | Weighted |
-| --- | ---: | ---: |
-| Impact | 3/5 | 15.0 |
-| Alignment | 4/5 | 22.5 |
-| Evidence strength | 4/5 | 18.8 |
-| Feasibility | 4/5 | 11.3 |
-
-**Main-model confidence (self-assessment):** 0.85
-
-**Independent judge:** NOT INDEPENDENTLY JUDGED — interactive consent is unavailable in this host mode.
+**Why:** The public credits page still states that dish illustrations remain, while the project documentation says they were all retired. The Vietnamese review artifact also contradicts current UI copy, and a native review remains open. This is directly on the project’s provenance and bilingual trust boundary.
 
 **Evidence:**
-- `.travis.yml:5-14` — verified quote
-- `package.json:25-27` — verified quote
+- `content/ui.json:73-75` says remaining dish illustrations are original artwork; `app/credits/page.tsx:19` renders this on `/credits`.
+- `docs/illustrations.md:21-24,42` says all 19 were replaced by photographs and none remain; `docs/sources.md:76-77` says `public/art/` was removed.
+- `docs/vi-review.md:3-4` and `docs/sources.md:155` flag native review and the unverified region name `Duyên hải Nam Trung Bộ`.
+- `docs/vi-review.md:45` still says no images are taken from guidebooks, contradicting `content/ui.json:51-53`.
+- `components/shell.tsx:98-104` permanently displays the “needs native review” notice on Vietnamese pages.
 
-**What was observed:** The only test entry point is the mocha script in package.json. The only hosted-CI configuration in the tree is .travis.yml, whose node_js matrix lists node, 10, 9, 8, 7, 6, 5 and 4; the root listing shows no .github directory and no other CI file. README line 1 carries a build-status badge pointing at travis-ci.org. Whether that service still builds this repository is not verifiable statically; what is verifiable is that no workflow for a current hosted CI provider exists and no Node 12+ LTS is pinned.
+**Next step:** Update/remove `illustrationNote`; regenerate `docs/vi-review.md` with `scripts/vi-review.mjs`; have a native Vietnamese reviewer sign off the strings and region name; then remove the footer caveat and update `docs/sources.md` to match. Keep the review artifact synchronized and cover it in the CI step above.
 
-**Why it matters:** Tests protect a release only if something runs them. With the sole CI config pinned to a decade-old Node range and no current workflow, a regression in the throw paths or the odd/even result can ship with no automated signal on current runtimes. The engines field claims Node >=4, so the supported floor and the tested ceiling are both unverified by the repo itself.
+**Verification:** `/credits` in EN and VI must no longer claim illustrations remain; `docs/vi-review.md` must match current `content/ui.json`; no `UNVERIFIED` Vietnamese string remains.
 
-**Verification step:** Check whether the travis-ci.org badge for jonschlinkert/is-odd still reports a build and whether the default branch has any CI workflow; if not, add a GitHub Actions matrix covering the claimed minimum Node and current LTS, update the README badge, and add a prepublish test hook.
+## 3. Make search and “Don’t miss” links open the target card
 
-**Exact next prompt:**
-
-```text
-Verify whether is-odd still has a running CI: check the travis-ci.org badge/build page for jonschlinkert/is-odd and the default branch for any workflow file; if builds no longer run, add a GitHub Actions test matrix spanning the claimed Node >=4 floor and current LTS, replace the Travis badge, and add a prepublishOnly test script.
-```
-
-**Remaining uncertainty:** Citations and quotes were checked locally. This does not prove the finding is correct or that the independent judge is calibrated.
-
-**What would change this ranking:** If travis-ci.org still builds this repo on the floating 'node' job, modern-Node coverage would be partially present and the finding drops. Evidence of recent releases validated only by manual local runs would raise it.
-
-## 3. README/.verb.md omit the thrown-error contract and doc builds depend on a global verbose/verb#dev install
-
-**Classification:** FUTURE WORK
-**Evidence status:** CONFLICTING / INSUFFICIENT
-**Priority score (heuristic):** 64/100
-
-| Component | Input | Weighted |
-| --- | ---: | ---: |
-| Impact | 2/5 | 7.5 |
-| Alignment | 4/5 | 22.5 |
-| Evidence strength | 4/5 | 18.8 |
-| Feasibility | 5/5 | 15.0 |
-
-**Main-model confidence (self-assessment):** 0.85
-
-**Independent judge:** NOT INDEPENDENTLY JUDGED — interactive consent is unavailable in this host mode.
+**Why:** Search results and in-page “Don’t miss” links point to `#card-id`, but each card’s body is inside a closed `<details>` element. Landing on the anchor scrolls to a collapsed card, forcing an extra tap and hiding the summary/facts.
 
 **Evidence:**
-- `README.md:17-17` — verified quote
-- `README.md:56-56` — quote did not match the cited range
-- `.verb.md:1-3` — verified quote
+- `components/cards.tsx:24-27` places the anchor ID on the article and wraps the body in `<details>` with no `open` state.
+- `components/region-view.tsx:34` links to `#${card.id}`; `scripts/build-search.mjs:23,46` generates the same fragment links for search.
+- `app/globals.css:357-369` styles only `details[open]`; there is no `:target` or hash-driven opening behavior.
 
-**What was observed:** README states only 'Works with strings or numbers.' and shows happy-path examples; it documents none of the three throw sites in index.js (expected a number, expected an integer, value exceeds maximum safe integer). .verb.md contains only the Usage section, so regenerating cannot add API detail beyond that template. The build instruction installs verbose/verb#dev globally with no local, pinned script, and the generated README footer says verb-generate-readme v0.6.0 on May 31, 2018 while the package is version 3.0.1.
+**Next step:** Add a small client enhancement to `InfoCard` that opens the card when the current hash matches its ID, both on initial load and on `hashchange`; keep the server-rendered `<details>` fallback so content remains usable without JavaScript.
 
-**Why it matters:** For a validation helper, the accepted input domain and failure modes are the API. Leaving the throws undocumented makes callers guess whether errors are TypeError or Error and which boundary triggers them, and the moving-branch doc toolchain makes any correction hard to reproduce or review.
+**Verification:** Open a search result from `/` and a “Don’t miss” link: the target card must arrive expanded. Directly loading `/regions/hanoi#hoan-kiem` must also open the card.
 
-**Verification step:** Add an Errors section and edge-case examples (numeric strings, non-integers, unsafe integers, negative values) to .verb.md, pin or scriptify the doc build, regenerate README, and cross-check it against the throw sites in index.js.
+NO APPLICATION CODE CHANGES.
 
-**Exact next prompt:**
+---
 
-```text
-Before changing anything, verify: Add an Errors section and edge-case examples (numeric strings, non-integers, unsafe integers, negative values) to .verb.md, pin or scriptify the doc build, regenerate README, and cross-check it against the throw sites in index.js.
+## Independent verification
 
-If confirmed: Update is-odd's .verb.md and regenerate README to document the accepted input domain and all three thrown errors (expected a number, expected an integer, value exceeds maximum safe integer) with edge-case examples, and replace the global verbose/verb#dev instruction with a pinned or local doc build.
+All 27 cited path/line ranges in the report were checked in the pinned checkout; each range exists
+and supports its claim. The most distinctive recommendation (#3) was verified directly:
+
+- `components/cards.tsx:24-27` puts `id={card.id}` on the `<article>` and wraps the card body in a
+  `<details>` element with no `open` state.
+- `components/region-view.tsx:34` and `scripts/build-search.mjs:23,46` generate `#<card.id>` links.
+- `app/globals.css:357-369` styles `details[open]`; no `:target` rule or `hashchange` handler exists
+  in `app/`, `components/`, or `lib/` (the only `hash` matches are an unrelated tile-colour helper in
+  `components/visual.tsx`).
+- Navigating to a card fragment therefore lands on a collapsed card. The proposed `InfoCard`
+  enhancement is a small, verifiable fix that preserves the server-rendered fallback.
+
+The other recommendations were also checked against source:
+
+- Both workflows in `.github/workflows/` are push-only to old branches and call
+  `scripts/revamp-images.mjs` and `scripts/photo-review-sheets.mjs`, which are absent;
+  `docs/photo-selection.md:216-218` records their removal.
+- `content/ui.json:73-75` contradicts `docs/illustrations.md:21-24,42`; `docs/vi-review.md:45` is
+  stale relative to `content/ui.json:51-53`; `components/shell.tsx:102-104` renders the review notice
+  in the Vietnamese footer (inside the cited `98-104` footer range).
+- The validator gap is real, although it is currently preventive: a read-only check found all 125
+  image, 8 hero, and 5 banner references present in the registry and `srcSet` files present on disk;
+  all 130 registry entries had alt, credit, licence, and source fields; `public/images` totalled
+  24.6 MB, under the 40 MB limit.
+- Branch-protection and GitHub state come from `docs/HANDOVER.md`; this static-only run did not query
+  GitHub.
+
+## Historical failed max run (2026-12-18)
+
+The first attempt at this demonstration used the host's configured default reasoning role
+(`modelRoles.default: "dolphin/deepseek-ai/DeepSeek-V4.1-Flash:max"`, overriding
+`defaultThinkingLevel: high`) with no explicit `--thinking` flag. It used the same pinned repository
+and Genie revision.
+
+```sh
+omp --mode json -p "/genie" --no-session --auto-approve \
+  --max-cost 0.10 --max-time 120 \
+  --no-title --no-skills --no-lsp --no-extensions --offline \
+  -e <repo>/src/extension.ts
 ```
 
-**Remaining uncertainty:** Citations failed, or the independent judge did not find support. Inspect the cited evidence before acting.
+with the pinned clone as cwd.
 
-**What would change this ranking:** If the project treats README as marketing only and consumers rely on the test suite for semantics, impact drops. A report of a consumer catching the wrong error type for an out-of-range value would raise it.
+**Actual result:** aborted at the 120 s deadline (`"stopReason":"aborted"`,
+`"errorMessage":"Deadline exceeded"`, exit 1) after **120.7 s**, with 22 assistant turns (21
+tool-use plus one aborted), **140 tool calls** (`read` 91, `grep` 47, `glob` 2), 92,857 input /
+22,374 output / 1,306,368 cache-read tokens (1,421,599 total; 16,305 reasoning tokens), and
+**$0.027885** OMP-reported cost. The $0.10 cost cap was not reached; 115.7 s of the 120.7 s wall time
+was model generation. The run emitted **no final recommendations**; it was still gathering evidence
+when the deadline fired. The target checkout remained clean. The raw JSONL was preserved as
+historical evidence (SHA-256 `1df3605755e995fd348080216c09778a42f9a32ee7494f3abde1b19237e11939`).
 
-Copy a prompt to run it. Pick-to-run requires the interactive TUI.
+## Reasoning-level comparison
 
-_Priority scores are heuristic, not probabilities or calibrated risk estimates._
+The completed comparison runs used the same pinned checkout, Genie revision, default `/genie`,
+OMP 19.4.3, and `dolphin/deepseek-ai/DeepSeek-V4.1-Flash`, with `--model` given without the `:max`
+suffix and an explicit `--thinking` override. They imposed no dollar cap; `--max-time 300` was a
+safety ceiling and none reached it. Each used an isolated `--session-dir` to record the effective
+`thinkingLevel`.
 
+| Run | Requested / effective thinking | Outcome | Wall time | Turns | Tool calls | Tokens (input / output / cache-read) | Reasoning tokens | Cost | Recommendations |
+| --- | --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| First attempt | configured `max` / `max` | Aborted — deadline exceeded | 120.7 s | 22 | 140 | 92,857 / 22,374 / 1,306,368 | 16,305 | $0.027885 | 0 |
+| Low | `low` / `low` | Completed | 74.5 s | 13 | 77 | 59,460 / 12,346 / 564,864 | 7,137 | $0.016144 | 3 |
+| Medium requested | `medium` / `low`\* | Completed | 77.3 s | 16 | 91 | 45,891 / 13,233 / 605,504 | 8,231 | $0.014984 | 3 |
+| High | `high` / `high` | Completed | 66.0 s | 14 | 114 | 75,585 / 13,991 / 632,128 | 8,354 | $0.019345 | 3 (+2 lower-priority) |
+
+\* Dolphin does not accept `medium`. OMP's cached capability probe for this endpoint lists
+supported efforts `low`, `high`, `xhigh`, `max` and records `medium` as rejected; the
+requested-medium session recorded `thinkingLevel: "low"`. Treat this row as another low run.
+
+### Citation accuracy and practical usefulness
+
+“Exact” means the cited path and line range exist and support the stated claim.
+
+| Run | Citation accuracy | Practical usefulness |
+| --- | --- | --- |
+| First attempt (max) | N/A — no final report | None delivered |
+| Low | **27/27** exact | **High** — three distinct current issues with concrete fixes: PR CI/dead workflows, stale credits/Vietnamese review, and search links landing on collapsed cards |
+| Medium requested (effective low) | **29/30** exact; `components/hero.tsx:33-35` omits line 36 (`fetchPriority="high"`) | **High** — actionable; banner lazy-loading is a current issue; image-validator hardening is preventive |
+| High | **21/23** exact; `components/shell.tsx:105-107` should be 102-104 (footer review notice), and `content/images.json:56-70` should include 50-51 (`bentre` 1280 `srcSet`). The claims themselves were verified true | **High** — three top recommendations plus two lower-priority findings; strongest localization detail (18 phrasebook summaries with English copied into `vi`), validator traversal gaps, search-dialog accessibility, and a 404 page showing “Coming soon”; two citation-range slips reduce polish |
+
+The high run's phrasebook finding is real in the data and the review artifact; `PhraseCard` itself
+currently renders the phrase and English title rather than the duplicated summary, so the visible
+locale impact is mainly the footer notice and review document.
+
+### Cause and simplest solution
+
+- **Effective reasoning level of the original run: `max`.** The host config sets
+  `modelRoles.default` to `dolphin/deepseek-ai/DeepSeek-V4.1-Flash:max`, which overrides
+  `defaultThinkingLevel: high`; a saved OMP session using the same role recorded `thinkingLevel:
+  "max"`, and the failed run's 16,305 reasoning tokens were roughly double the 7,137–8,354 at
+  low/high.
+- **Primary cause: `max` reasoning plus the 120 s deadline.** The failed run spent 115.7 s of its
+  120.7 s in model generation, took 22 turns, and was aborted mid-turn. The cost cap was not the
+  limit ($0.027885 of $0.10).
+- **Prompt and repository complexity set the workload, but do not alone explain the failure.** The
+  default prompt is broad and the target is documentation-heavy (350 tracked files, ~935 KB text);
+  every run read `AGENTS.md`, `AGENTS.project.md`, and `docs/HANDOVER.md` first. The max run read 74
+  unique files, while the high run read 56 unique files across 114 tool calls and still finished in
+  66.0 s. The same prompt produced three useful recommendations at low, low-clamped-medium, and
+  high.
+- **Other evidenced factor: “medium” is not a distinct level on Dolphin.** Requesting it silently
+  runs at `low`, so do not rely on it as a middle tier without checking the model's thinking
+  capability.
+- **Simplest solution:** stop defaulting `/genie` to `max`. Remove the `:max` suffix from
+  `modelRoles.default` so the configured `defaultThinkingLevel: high` applies, or pass
+  `--thinking high` for one-off runs. No Genie production code or prompt change is needed. The
+  demonstration above uses `--thinking low`, which had the cleanest citation record (27/27) and
+  fewer tool calls (77); `--thinking high` is the faster alternative (66.0 s).
+
+## Previous demo
+
+The previous strict-mode demonstration on `jonschlinkert/is-odd` (OMP 19.2.1) is preserved verbatim
+in [demo-is-odd.md](demo-is-odd.md).

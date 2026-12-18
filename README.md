@@ -29,57 +29,78 @@ See [compatibility](#compatibility).
 
 ## 30-second demonstration
 
-Actual headless run on the public [`jonschlinkert/is-odd`](https://github.com/jonschlinkert/is-odd)
-repository at commit `a80ee0d831a8ee69f1fad5b4673491847975eb26` (MIT), OMP 19.2.1, main model
-`dolphin/deepseek-ai/DeepSeek-V4.1-Flash`, strict mode. Command:
-`omp --mode json -p "/genie --strict" --no-session --auto-approve --max-cost 0.20 --max-time 300 -e <repo>/src/extension.ts`
-with that clone as cwd. Actual `tool_execution_start` events: `read` 19, `glob` 1, `genie_rank` 2
-(the first call was a validation retry), no `bash`/`eval`/`task`.
+Actual headless run of default `/genie` (the citation-requiring path, not `--strict`) on the public
+[`haibt163/ciao-vietnam`](https://github.com/haibt163/ciao-vietnam) repository at commit
+`f0c3ca0a18e3f047a3efa19cfbc79b234ddbfe59`, OMP 19.4.3, Genie `origin/main` at
+`cc0d40d2e1e0c440769b9177f0cbe92afa77c13b`, main model
+`dolphin/deepseek-ai/DeepSeek-V4.1-Flash`, thinking level `low`. Command:
 
-```text
-> /genie --strict
-
-# OMP Genie — all lenses
-
-**Execution mode:** static-only. Genie activated only read, grep, and glob; no shell,
-package manager, or project script was available.
-**OMP version:** 19.2.1.
-**Main model:** dolphin/deepseek-ai/DeepSeek-V4.1-Flash.
-
-**Independent judgement:** NOT INDEPENDENTLY JUDGED — interactive consent is unavailable
-in this host mode.
-
-## 1. is-odd input validation runs after Math.abs coercion, so non-numbers bypass the TypeError contract
-
-**Classification:** MUST FIX / VERIFY NOW
-**Evidence status:** VERIFIED
-**Priority score (heuristic):** 93/100
-
-**Evidence:**
-- `index.js:12-16` — verified quote
-- `test.js:28-31` — verified quote
-- `README.md:17-17` — verified quote
-
-**What was observed:** index.js computes Math.abs(value) first and only then checks isNumber(n).
-Because Math.abs applies ECMAScript ToNumber, isOdd(true) becomes isOdd(1) and returns true;
-isOdd(false), isOdd(null), isOdd(''), isOdd([]) and isOdd(' ') all become 0 and return false
-without throwing. isOdd('foo') still throws, so behavior is inconsistent across invalid inputs.
-**Exact next prompt:**
-In is-odd, verify the input-validation bypass: add negative tests to test.js for true, false,
-null, '', [] and ' ', confirm the current behavior, then fix index.js so only numbers and
-numeric strings are coerced (e.g. gate on typeof value before Math.abs) and update the README
-input contract.
+```sh
+omp --mode json -p "/genie" --auto-approve --max-time 300 \
+  --session-dir <isolated-dir> \
+  --model dolphin/deepseek-ai/DeepSeek-V4.1-Flash --thinking low \
+  --no-title --no-skills --no-lsp --no-extensions --offline \
+  -e <repo>/src/extension.ts
 ```
 
-The run produced three recommendations (one MUST FIX, two FUTURE WORK); the third was correctly
-downgraded to **CONFLICTING / INSUFFICIENT** after a quote did not match its cited range. The full
-verbatim report is in [docs/demo.md](docs/demo.md). The finding below is **unconfirmed by the
-is-odd maintainer**; it is a static-analysis lead with a verification-first prompt, not a reported
-upstream defect.
+with that pinned clone as cwd. The isolated `--session-dir` recorded the effective thinking level;
+no dollar cap was set and the 300 s safety ceiling was not reached.
 
-Independent judging was skipped because headless mode has no interactive consent surface.
-`/genie --strict` did not run the project's `npm test`; the finding is static and the prompt starts with
-verification.
+Actual result: **74.5 s**, 13 model turns, **77 tool calls** (`read` 49, `grep` 23, `glob` 5), no
+`bash`/`eval`/`task`; 636,670 total tokens (59,460 input, 12,346 output, 564,864 cache-read;
+7,137 reasoning tokens); **$0.016144** OMP-reported cost. The target checkout was clean and
+unmodified, and Genie returned three recommendations. All 27 cited path/line ranges were checked
+against the pinned checkout.
+
+Excerpt from recommendation 3 of the report:
+
+```text
+> /genie
+
+## 3. Make search and “Don’t miss” links open the target card
+
+**Why:** Search results and in-page “Don’t miss” links point to `#card-id`, but each card’s body is
+inside a closed `<details>` element. Landing on the anchor scrolls to a collapsed card, forcing an
+extra tap and hiding the summary/facts.
+
+**Evidence:**
+- `components/cards.tsx:24-27` places the anchor ID on the article and wraps the body in `<details>`
+  with no `open` state.
+- `components/region-view.tsx:34` links to `#${card.id}`; `scripts/build-search.mjs:23,46` generates
+  the same fragment links for search.
+- `app/globals.css:357-369` styles only `details[open]`; there is no `:target` or hash-driven
+  opening behavior.
+
+**Next step:** Add a small client enhancement to `InfoCard` that opens the card when the current
+hash matches its ID, both on initial load and on `hashchange`; keep the server-rendered `<details>`
+fallback so content remains usable without JavaScript.
+```
+
+The full verbatim report and independent verification are in [docs/demo.md](docs/demo.md).
+
+### Reasoning-level comparison
+
+The first attempt used the host's configured default reasoning role (`modelRoles.default` ends in
+`:max`, which overrides `defaultThinkingLevel: high`) and hit a 120 s deadline after 140 tool calls
+and 22 turns with no final report. Re-running the same pinned repository and Genie revision at lower
+thinking levels completed. Requesting `medium` on Dolphin runs at `low` because the endpoint
+rejects `medium`; OMP's cached capability probe lists `low`, `high`, `xhigh`, and `max`.
+
+| Run | Effective thinking | Result | Wall time | Tool calls | Cost | Recommendations |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| First attempt (configured `:max`) | `max` | Aborted — `Deadline exceeded` | 120.7 s | 140 | $0.027885 | 0 |
+| Low | `low` | Completed | 74.5 s | 77 | $0.016144 | 3; 27/27 citation ranges exact |
+| Medium requested | `low` (clamped) | Completed | 77.3 s | 91 | $0.014984 | 3; 29/30 exact (one range one line short) |
+| High | `high` | Completed | 66.0 s | 114 | $0.019345 | 3 plus 2 lower-priority; 21/23 exact (two wrong ranges; claims verified true) |
+
+The low, medium, and high runs had no dollar cap and used only `read`, `grep`, and `glob`; a 300 s
+safety ceiling was not reached. At `max`, 115.7 s of the 120.7 s was model generation, and the
+$0.10 cost cap was not reached. High reasoning made 114 tool calls yet finished in 66.0 s, so
+tool-call count or repository size alone did not cause the timeout. The simplest fix is to stop
+defaulting to `max`: remove the `:max` suffix from `modelRoles.default` so
+`defaultThinkingLevel: high` applies, or pass `--thinking high`; no Genie code or prompt change is
+needed. The historical failed run, full metrics, citation-accuracy checks, and cause analysis are
+preserved in [docs/demo.md](docs/demo.md).
 
 ## Install
 
