@@ -6,6 +6,7 @@ import type {
 	ExtensionContext,
 } from "@oh-my-pi/pi-coding-agent";
 import type { StoredReport } from "./types.ts";
+import { isRecord } from "./guards.ts";
 import { sanitizeText } from "./sanitize.ts";
 import { rankCandidates } from "./tool.ts";
 import { runDoctor } from "./doctor.ts";
@@ -366,13 +367,13 @@ export default function genieExtension(pi: ExtensionAPI): void {
 		const text = event.content
 			.filter((part): part is Extract<(typeof event.content)[number], { type: "text" }> => part.type === "text")
 			.map(part => part.text);
-		if (event.toolName === "read") {
+		if (event.toolName === "read" && (!isRecord(event.details) || event.details.isDirectory === true || Array.isArray(event.details.displayReadTargets))) {
 			const stripped = stripDeniedReadEntries(text);
 			if (stripped !== undefined) {
 				return { content: stripped.map(value => ({ type: "text" as const, text: value })) };
 			}
 		}
-		if (!resultMentionsDeniedPath(event.toolName, text)) return;
+		if (!resultMentionsDeniedPath(event.toolName, text, event.details)) return;
 		return {
 			content: [
 				{
@@ -380,6 +381,7 @@ export default function genieExtension(pi: ExtensionAPI): void {
 					text: "OMP Genie withheld this search result because it mentions a credential, secret, or excluded path. Narrow the search to a specific non-sensitive file.",
 				},
 			],
+			details: {},
 			isError: true,
 		};
 	});

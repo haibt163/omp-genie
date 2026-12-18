@@ -612,3 +612,27 @@ No defect found in this pass. No code change was needed.
   response. The scripted replay demonstrates a parser failure mode but cannot establish the cause
   of the earlier result. No paid provider request was made in this pass. The v4 evaluation and
   its threshold decisions remain historical evidence.
+
+## Offline refinement follow-up (2026-12-18)
+
+- **VERIFIED** `npm run check` passed typechecking and 92/92 tests, on both the 19.2.1 development
+  pin and a scratch copy with the 19.4.3 pin. `git diff --check` passed. New regressions reproduced
+  failures involving local path spellings, scoped glob prefixes, search result formats, duplicate
+  choice labels, ambiguous returned judge identity, and oversize later judge states before the fixes.
+- **VERIFIED** `GENIE_SAFETY_SCRIPTED=1 npm run safety:live` passed both modes on OMP 19.4.3.
+  Independent tests on the installed runtime verified permitted local reads, blocked outside-project
+  local paths, filtered directory listings, withheld denied search results, and preserved ordinary
+  single-file prose. Mixed file/directory reads can still conservatively filter matching prose.
+- **VERIFIED** All judge state sizes are checked after wire sanitization before consent and any
+  judge call. Mock requests stayed at zero for oversize later batches. Actual returned model family
+  is checked before reporting independent judgement. A provider-free OMP native/returned-family
+  probe and prompted adapter test verified the revised duplicate labels and fallback behavior.
+  The v4 thresholds and default citation prompt are unchanged.
+- **VERIFIED** A real isolated TUI decline on OMP 19.4.3 returned reduced mode with a verified
+  citation and restored tools. The independent local fixture judge transport was not called.
+- **VERIFIED** A separate [development dependency PR](https://github.com/haibt163/omp-genie/pull/9)
+  pins OMP 19.4.3 and resolves the four development-tree audit entries. `npm audit` and
+  `npm audit --omit=dev` both reported zero. All six CI jobs on that PR passed at its recorded head.
+- **UNVERIFIED** Real-provider safety smoke and TypeSafe network verification on 19.4.3 remain open
+  under the owner's offline-only instruction. The prompted host's handling of leading-hyphen
+  question IDs is a remaining compatibility limitation. No paid calls or held-out evaluations ran.

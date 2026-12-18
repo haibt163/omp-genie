@@ -77,3 +77,16 @@ the original set at terminal `agent_end`, and left the fixture execution marker 
 method, primary model, and answer-shape checks. It declined the judge route because the fixture's
 fallback resolved to the active model family. Actual TypeSafe transport and interactive consent on
 19.4.3 remain unverified. The adapter still labels 19.4.3 **UNTESTED OMP VERSION**.
+
+## OMP 19.4.3 offline follow-up (2026-12-18)
+
+**VERIFIED:** Local scripted checks of both Genie modes passed again. An isolated Windows TUI
+used two in-process fixture models with different families. The real Genie consent dialog appeared,
+decline returned the labelled reduced report, and the original active tools were restored. The
+alternate model was configured to fail if its transport were invoked. The capability canary with
+the independent local route passed all seven adapter checks. A separate actual-runtime probe
+confirmed that a synthetic same-family fallback produced reduced ranking and that native and
+prompted judge adapters accepted the revised duplicate labels.
+
+These checks used synthetic evidence and local transports. **UNVERIFIED:** Real provider-backed
+execution and live TypeSafe responses on 19.4.3. The owner selected offline-only verification.

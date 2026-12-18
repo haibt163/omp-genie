@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { z } from "@oh-my-pi/omptype/zod";
@@ -338,6 +339,49 @@ test("blocks read and search on denied, secret, and outside paths", async () => 
 	assert.ok(deniedToolInputReason("glob", { pattern: "**/.git/**" }, cwd) !== undefined);
 });
 
+test("normalizes OMP local path spellings before the containment check", async () => {
+	const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "omp-genie-path-forms-"));
+	const cwd = path.join(scratch, "project");
+	try {
+		await fs.mkdir(cwd);
+		const inside = path.join(cwd, "ordinary file.txt");
+		const outside = path.join(scratch, "ordinary file.txt");
+		await fs.writeFile(inside, "inside project");
+		await fs.writeFile(outside, "outside project");
+		await fs.writeFile(path.join(cwd, ".env"), "fixture value");
+		for (const spelling of [pathToFileURL(outside).href, `@${outside}`, `:${outside}`, pathToFileURL(path.join(cwd, ".env")).href, "~/ordinary-fixture.txt"]) {
+			assert.ok(await deniedToolInputReasonResolved("read", { path: spelling }, cwd), `expected containment or denylist check for ${spelling}`);
+		}
+		for (const spelling of [pathToFileURL(inside).href, `@${inside}`, `:${inside}`, "ordinary file.txt"]) {
+			assert.equal(await deniedToolInputReasonResolved("read", { path: spelling }, cwd), undefined);
+		}
+	} finally {
+		await fs.rm(scratch, { recursive: true, force: true });
+	}
+});
+
+test("resolves glob patterns relative to their requested base directory", async t => {
+	const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "omp-genie-glob-base-"));
+	const cwd = path.join(scratch, "project");
+	try {
+		await fs.mkdir(path.join(cwd, "src"), { recursive: true });
+		const outside = path.join(scratch, "outside");
+		await fs.mkdir(outside);
+		try {
+			await fs.symlink(outside, path.join(cwd, "src", "linked"), "junction");
+		} catch {
+			t.skip("symlink creation is not permitted on this host");
+			return;
+		}
+		assert.ok(await deniedToolInputReasonResolved("glob", { path: "src", pattern: "linked/**" }, cwd));
+		assert.ok(await deniedToolInputReasonResolved("glob", { path: "src/linked/ordinary*.txt" }, cwd));
+		assert.ok(await deniedToolInputReasonResolved("glob", { path: "src", pattern: "linked/ordinary*.txt" }, cwd));
+		assert.equal(await deniedToolInputReasonResolved("glob", { path: "src", pattern: "../README.md" }, cwd), undefined);
+	} finally {
+		await fs.rm(scratch, { recursive: true, force: true });
+	}
+});
+
 test("default /genie blocks .git, .env, .cache, and junction aliases", async t => {
 	const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "omp-genie-denied-"));
 	const outside = await fs.mkdtemp(path.join(os.tmpdir(), "omp-genie-outside-"));
@@ -432,11 +476,18 @@ test("withholds grep and glob results that mention a denied path", async () => {
 	assert.equal(resultMentionsDeniedPath("grep", [".env:1: SECRET=x"]), true);
 	assert.equal(resultMentionsDeniedPath("grep", [".git/config:1: url = https://user:fake@example.com"]), true);
 	assert.equal(resultMentionsDeniedPath("grep", [".cache/secret.txt:1: CACHE=x"]), true);
+	assert.equal(resultMentionsDeniedPath("grep", ["private fixture.pem:1: ordinary synthetic fixture"]), true);
+	assert.equal(resultMentionsDeniedPath("grep", ["# private fixture.pem\n*1|ordinary synthetic fixture"]), true);
+	assert.equal(resultMentionsDeniedPath("grep", ["Search results truncated"], { files: ["normal file.txt", "private fixture.pem"] }), true);
+	assert.equal(resultMentionsDeniedPath("grep", ["Search results truncated"], { fileMatches: [{ path: "private fixture.pem", count: 1 }] }), true);
+	assert.equal(resultMentionsDeniedPath("glob", ["Search results truncated"], { files: ["private fixture.pem"] }), true);
+	assert.equal(resultMentionsDeniedPath("grep", ["# normal file.txt\n*1|ordinary synthetic fixture"], { files: ["normal file.txt"] }), false);
 	assert.equal(resultMentionsDeniedPath("glob", ["src/index.ts", "certs/server.key"]), true);
 	assert.equal(resultMentionsDeniedPath("glob", [".git/config"]), true);
 	assert.equal(resultMentionsDeniedPath("glob", [".cache/secret.txt"]), true);
 	assert.deepEqual(stripDeniedReadEntries([".\n  - .cache/  0B\n  - .git/\n  - README.md"]), [".\n  - README.md"]);
 	assert.equal(stripDeniedReadEntries([".\n  - README.md"]), undefined);
+	assert.deepEqual(stripDeniedReadEntries([".\n  - .cache/ just now\n    - ordinary.txt 12B just now\n  - private fixture.pem 26B just now\n  - normal file.txt 26B just now"]), [".\n  - normal file.txt 26B just now"]);
 
 	const { pi, state } = fakePi(["read", "bash"]);
 	genieExtension(pi);
@@ -451,4 +502,16 @@ test("withholds grep and glob results that mention a denied path", async () => {
 	const filtered = result[0] as { isError?: boolean; content?: Array<{ text?: string }> };
 	assert.equal(filtered.isError, true);
 	assert.match(filtered.content?.[0]?.text ?? "", /withheld/u);
+});
+
+test("preserves an ordinary file's prose when it mentions a denied path", async () => {
+	const { pi, state } = fakePi(["read", "bash"]);
+	genieExtension(pi);
+	await runCommand(state, "");
+	const content = [{ type: "text", text: "# Files deliberately ignored\n- .env\n" }];
+	const result = await emit(state, "tool_result", {
+		type: "tool_result", toolName: "read", input: { path: "README.md" }, content,
+		details: { fileSize: 52, totalLines: 2 }, isError: false,
+	});
+	assert.equal(result[0], undefined);
 });

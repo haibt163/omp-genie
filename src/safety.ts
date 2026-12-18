@@ -1,6 +1,9 @@
 import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { isDeniedRelativePath } from "./evidence.ts";
+import { isRecord } from "./guards.ts";
 import { FOCUS_AREAS, type Focus } from "./types.ts";
 
 /**
@@ -117,11 +120,51 @@ function isLocalPath(value: string): boolean {
 	return !value.startsWith("internal:") && !value.startsWith("mcp:");
 }
 
+function normalizeToolPath(raw: string): string {
+	let value = raw;
+	// OMP accepts these alternate spellings for local paths.
+	if (/^:(?=[/\\~]|\.\.?[/\\]|[A-Za-z]:)/u.test(value)) value = value.slice(1);
+	if (value.startsWith("@") && (path.win32.isAbsolute(value.slice(1)) || /^@~(?:[/\\]|$)/u.test(value))) {
+		value = value.slice(1);
+	}
+	if (/^file:\/\//iu.test(value)) value = fileURLToPath(value);
+	if (value.startsWith("~")) value = path.join(os.homedir(), value.slice(1));
+	if (process.platform === "win32") value = value.replace(/^\/(?:mnt\/)?([A-Za-z])(?:\/|$)/u, "$1:/");
+	return value;
+}
+
 function pathArgumentParts(raw: string): string[] {
 	return raw
 		.split(/[;,]/u)
-		.map(part => stripSelector(part))
+		.map(part => normalizeToolPath(stripSelector(part)))
 		.filter(part => part !== "");
+}
+
+function literalSearchPrefix(value: string): string {
+	const wildcard = value.search(/[*?[{]/u);
+	if (wildcard === -1) return value;
+	const before = value.slice(0, wildcard);
+	return before.slice(0, Math.max(before.lastIndexOf("/"), before.lastIndexOf("\\")) + 1);
+}
+
+function toolPathCandidates(toolName: string, input: Record<string, unknown>): string[] {
+	const bases = typeof input.path === "string" ? pathArgumentParts(input.path) : [];
+	const candidates = [...bases];
+	if (toolName !== "read") candidates.push(...bases.map(literalSearchPrefix).filter(prefix => prefix !== ""));
+	if (toolName === "glob" && typeof input.pattern === "string") {
+		for (const raw of input.pattern.split(";")) {
+			const prefix = literalSearchPrefix(normalizeToolPath(raw.trim()));
+			if (prefix === "") continue;
+			if (path.isAbsolute(prefix) || !isLocalPath(prefix) || bases.length === 0) {
+				candidates.push(prefix);
+			} else {
+				for (const base of bases) {
+					if (isLocalPath(base)) candidates.push(path.join(base, prefix));
+				}
+			}
+		}
+	}
+	return [...new Set(candidates)];
 }
 
 /**
@@ -138,20 +181,19 @@ export function deniedToolInputReason(
 ): string | undefined {
 	if (PATH_ARG_TOOLS[toolName] !== true || typeof input !== "object" || input === null) return undefined;
 	const record = input as Record<string, unknown>;
-	const rawPath = record.path;
-	if (typeof rawPath === "string") {
-		for (const part of pathArgumentParts(rawPath)) {
-			if (!isLocalPath(part)) continue;
-			const absolute = path.resolve(cwd, part);
-			const relative = path.relative(cwd, absolute);
-			const inside = relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
-			if (!inside) {
-				return "the requested path is outside the project directory";
-			}
-			if (isDeniedRelativePath(relative)) {
-				return "the requested path is a credential, secret, or excluded build path";
-			}
-		}
+	let candidates: string[];
+	try {
+		candidates = toolPathCandidates(toolName, record);
+	} catch {
+		return "the requested path could not be normalized";
+	}
+	for (const part of candidates) {
+		if (!isLocalPath(part)) continue;
+		const absolute = path.resolve(cwd, part);
+		const relative = path.relative(cwd, absolute);
+		const inside = relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+		if (!inside) return "the requested path is outside the project directory";
+		if (isDeniedRelativePath(relative)) return "the requested path is a credential, secret, or excluded build path";
 	}
 	if (toolName === "glob" && typeof record.pattern === "string") {
 		const segments = record.pattern
@@ -181,17 +223,7 @@ export async function deniedToolInputReasonResolved(
 	if (lexical !== undefined) return lexical;
 	if (PATH_ARG_TOOLS[toolName] !== true || typeof input !== "object" || input === null) return undefined;
 	const record = input as Record<string, unknown>;
-	const candidates: string[] = [];
-	if (typeof record.path === "string") candidates.push(...pathArgumentParts(record.path));
-	if (toolName === "glob" && typeof record.pattern === "string") {
-		for (const raw of record.pattern.split(";")) {
-			const part = raw.trim();
-			if (part === "") continue;
-			const wildcard = part.search(/[*?[{]/u);
-			const prefix = wildcard === -1 ? part : part.slice(0, wildcard);
-			if (prefix !== "") candidates.push(prefix);
-		}
-	}
+	const candidates = toolPathCandidates(toolName, record);
 	if (candidates.length === 0) return undefined;
 
 	let realCwd: string;
@@ -229,11 +261,20 @@ export function stripDeniedReadEntries(content: readonly string[]): string[] | u
 	let changed = false;
 	const output = content.map(text => {
 		const kept: string[] = [];
+		let hiddenIndent: number | undefined;
 		for (const line of text.split(/\r?\n/u)) {
-			const entry = /^\s*-\s+(\S+)/u.exec(line);
-			if (entry?.[1] !== undefined && isDeniedRelativePath(stripSelector(entry[1]))) {
-				changed = true;
-				continue;
+			const entry = /^(\s*)-\s+(.+)$/u.exec(line);
+			if (entry?.[1] !== undefined && entry[2] !== undefined) {
+				const indent = entry[1].length;
+				if (hiddenIndent !== undefined && indent > hiddenIndent) continue;
+				hiddenIndent = undefined;
+				// Native listings append size and age, or a directory slash and age.
+				const name = entry[2].replace(/\s+\d+(?:\.\d+)?[KMG]?B(?:\s.*)?$/u, "").replace(/(?<=\/)\s+.*$/u, "");
+				if (isDeniedRelativePath(stripSelector(name))) {
+					changed = true;
+					if (name.endsWith("/")) hiddenIndent = indent;
+					continue;
+				}
 			}
 			kept.push(line);
 		}
@@ -247,8 +288,12 @@ export function stripDeniedReadEntries(content: readonly string[]): string[] | u
  * result still mentions a denied path, withhold the whole result rather than
  * risk handing credential content to the main model.
  */
-export function resultMentionsDeniedPath(toolName: string, content: readonly string[]): boolean {
+export function resultMentionsDeniedPath(toolName: string, content: readonly string[], details?: unknown): boolean {
 	if (toolName !== "grep" && toolName !== "glob") return false;
+	if (isRecord(details)) {
+		if (Array.isArray(details.files) && details.files.some(file => typeof file === "string" && isDeniedRelativePath(file))) return true;
+		if (Array.isArray(details.fileMatches) && details.fileMatches.some(match => isRecord(match) && typeof match.path === "string" && isDeniedRelativePath(match.path))) return true;
+	}
 	for (const text of content) {
 		for (const rawLine of text.split(/\r?\n/u)) {
 			const line = rawLine.trim();
@@ -257,7 +302,7 @@ export function resultMentionsDeniedPath(toolName: string, content: readonly str
 				if (isDeniedRelativePath(stripSelector(line))) return true;
 				continue;
 			}
-			const header = /^(\S+?):\d+(?:-\d+)?:/u.exec(line);
+			const header = /^#\s+(.+)$/u.exec(line) ?? /^(.+?):\d+(?:-\d+)?:/u.exec(line);
 			if (header?.[1] !== undefined && isDeniedRelativePath(stripSelector(header[1]))) return true;
 		}
 	}

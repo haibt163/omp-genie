@@ -258,7 +258,7 @@ No range is labelled tested because one release passed.
 | --- | --- | --- | --- | --- |
 | 19.2.1 | Tested: deterministic + live static | Passed 2026-11-27 | Live call not observed on 19.2.1; route probe verified on 19.3.0 | **Tested / probe passed** |
 | 19.3.0 | Live static and Jev triage run | Passed 2026-11-29 | **VERIFIED** via `/genie doctor` and the route probe | **Probe passed / network verified; version still labelled untested** |
-| 19.4.3 | Both modes and active-tool restoration passed the scripted Windows check | API checks passed; fixture route correctly rejected as same-family | Unverified | **Scripted host check passed; version still labelled untested for Jev** |
+| 19.4.3 | Both modes and active-tool restoration passed the scripted Windows check | API checks passed; independent local route and real TUI decline verified; same-family fallback rejected | Unverified | **Scripted host check passed; version still labelled untested for Jev** |
 | Other 19.x versions | Untested, warning | Not run | Allowed only if probe passes; **UNTESTED OMP VERSION** | **Untested-with-warning** |
 | < 19.2.1 | Unsupported | Not run | Disabled if probe fails | **Capability-failing (expected)** |
 | >= 20 | Untested, warning; peer range excludes npm install | Not run | Source `-e` only; allowed only if probe passes; **UNTESTED OMP VERSION** | **Untested-with-warning (source only)** |

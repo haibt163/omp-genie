@@ -32,9 +32,11 @@ as `not_inspected` or UNVERIFIED. This is a real evidence loss, stated in every 
 In-flight `read`, `grep`, and `glob` calls are checked against the same credential/secret path
 denylist used for citations: `.env*`, private keys, `.ssh`/`.aws`/`.gnupg`/`.kube` stores, credential
 files, and paths outside the project are blocked before the tool runs. Explicit `read`/`grep` paths
-and `glob` literal prefixes are also checked after symlink/junction resolution, so an alias into a
-denied directory or outside the project is blocked. A `grep` or `glob` result that still names such a
-path is withheld as an error rather than shown to the main model. This is a guardrail, not
+and literal search prefixes are also checked after symlink/junction resolution. Recognized local
+file URIs and OMP absolute-path shorthands are normalized for these checks, and scoped glob
+patterns are checked relative to the requested directory. A `grep` or `glob` result whose text or
+structured path metadata names a denied path is withheld, including its display details. Directory
+listings filter recognized denied entries and their displayed descendants. This is a guardrail, not
 comprehensive secret detection.
 
 ## What Genie accesses
@@ -130,6 +132,7 @@ Genie executing the recommendation.
   checks and is labelled **UNTESTED OMP VERSION**.
 - Jev's backend and data-handling terms are outside this project. The consent dialog identifies the
   primary route and known fallbacks; OMP may still route differently, and the actual backend is
-  reported afterwards.
+  reported afterwards. A returned judge model whose independence cannot be established causes
+  reduced ranking.
 - Static-only means no execution, not no network: the `read` tool can open URLs, and the main model
   call goes to the configured provider.
