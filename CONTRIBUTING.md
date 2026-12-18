@@ -10,7 +10,7 @@ Jev triage is the one external judgment seam; keep it behind `src/judge.ts` + `s
 ## Setup
 
 - Node.js 22+ for the deterministic tests.
-- OMP 19.2.1 / Bun 1.4.4+ for host smoke checks.
+- OMP 19.4.3 / Bun 1.4.4+ for host smoke checks. The minimum peer version remains OMP 19.2.1.
 - No runtime npm dependencies.
 
 ```sh
@@ -92,7 +92,7 @@ Do not silently widen a version range based on a `main`-branch API or a single p
 
 | Dependency | Use | Licence |
 | --- | --- | --- |
-| `@oh-my-pi/pi-coding-agent` 19.2.1 | dev typecheck/peer host imports | MIT |
+| `@oh-my-pi/pi-coding-agent` 19.4.3 | dev typecheck/peer host imports | MIT |
 | `typescript` | dev typecheck | Apache-2.0 |
 | `@types/node` | dev typecheck | MIT |
 | Node.js | test runtime | MIT |
@@ -101,8 +101,8 @@ Do not silently widen a version range based on a `main`-branch API or a single p
 No runtime dependency is bundled. OMP imports resolve to the host's own copy at runtime.
 `npm ls --omit=dev` is empty.
 
-The transitive dev tree in `package-lock.json` contains 43 MIT, 22 Apache-2.0, 5 ISC, 1 BSD-3-Clause,
-and 1 MPL-2.0 package (as of 2026-11-27). `axe-core` is the MPL-2.0 package; it is a development
+The transitive dev tree in `package-lock.json` contains 43 MIT, 19 Apache-2.0, 6 ISC, 1 BSD-3-Clause,
+and 1 MPL-2.0 package (as of 2026-12-18). `axe-core` is the MPL-2.0 package; it is a development
 dependency, is not modified, and is not bundled or distributed with the extension. Its file-level
 obligations apply to its own files; re-check the inventory after dependency updates.
 

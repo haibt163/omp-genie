@@ -2,6 +2,14 @@
 
 Last updated: 2026-11-29. Core extension and Jev adapter are separate claims.
 
+## Development host dependency (2026-12-18)
+
+The development pin moves to 19.4.3 to resolve the Zod audit finding inherited through
+Puppeteer and Chromium BiDi ([GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)).
+The peer range remains >=19.2.1 <20. CI typechecking now uses the 19.4.3 declarations.
+The 19.2.1 verification rows are historical. The installed host determines runtime availability,
+and the judge adapter retains its existing tested version and capability gate.
+
 ## Tested
 
 | Check | Version | Evidence | Status |
